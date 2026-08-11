@@ -336,10 +336,32 @@ export const paymentService = {
 
     await paymentService.processSuccessfulPayment(paymentIntentId, 'confirm_api');
 
-    const updatedBooking = payment.reservationId
-      ? await Booking.findOne({ reservationId: payment.reservationId })
-      : await Booking.findById(payment.bookingId);
-      
+    // Retry lookup to handle concurrent transaction commit delays (Read Committed isolation)
+    let updatedBooking = null;
+    const maxRetries = 6;
+    const delayMs = 500;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      const freshPayment = await Payment.findById(payment._id);
+      const bookingId = freshPayment?.bookingId || payment.bookingId;
+      const reservationId = freshPayment?.reservationId || payment.reservationId;
+
+      updatedBooking = reservationId
+        ? await Booking.findOne({ reservationId })
+        : bookingId
+          ? await Booking.findById(bookingId)
+          : null;
+
+      if (updatedBooking) {
+        break;
+      }
+
+      if (attempt < maxRetries) {
+        logger.info(`[Confirm Endpoint] Booking not found on attempt ${attempt} for Intent ${paymentIntentId}. Retrying in ${delayMs}ms...`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+
     if (!updatedBooking) {
       throw new AppError('Booking not found', 404);
     }
