@@ -6,7 +6,7 @@ import User from '../models/User.model.js';
 import FamilyMember from '../models/FamilyMember.model.js';
 import Subscription from '../models/Subscription.model.js';
 import Region from '../models/Region.model.js';
-import { AssignmentService } from './assignment.service.js';
+import { AssignmentService, getZonedInstant } from './assignment.service.js';
 import { AppError } from '../utils/AppError.js';
 import logger from '../utils/logger.js';
 
@@ -110,7 +110,20 @@ export const ReservationService = {
     if (!scheduledAt) {
       throw new AppError('Appointment slot date and time is required', 400);
     }
-    const appointmentDate = new Date(scheduledAt);
+    // Resolve timezone from region's assigned phlebotomist (fallback to Asia/Karachi)
+    const staffForTimezone = await User.findOne({ role: 'staff', isActive: true, assignedRegions: region });
+    const timezone = staffForTimezone?.shifts?.[0]?.timezone || 'Asia/Karachi';
+
+    let appointmentDate: Date;
+    const localDateTimeRegex = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?$/;
+    if (localDateTimeRegex.test(scheduledAt)) {
+      const [datePart, timePart] = scheduledAt.split('T');
+      const [year, month, day] = datePart.split('-').map(Number);
+      const [hour, minute, second = 0] = timePart.split(':').map((v) => Math.floor(Number(v)));
+      appointmentDate = getZonedInstant(year, month, day, hour, minute, second, 0, timezone);
+    } else {
+      appointmentDate = new Date(scheduledAt);
+    }
     if (isNaN(appointmentDate.getTime()) || appointmentDate.getTime() <= Date.now() + 60 * 60 * 1000) {
       throw new AppError('Appointment slot must be in the future (minimum 1 hour notice)', 400);
     }

@@ -48,6 +48,9 @@ describe('Reservation and JIT Booking Integration Tests', () => {
 
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
+    const dateStr = tomorrow.toISOString().split('T')[0];
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const tomorrowDayOfWeek = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
 
     // 3. Create a phlebotomist staff member with shift
     staffUser = await User.create({
@@ -61,7 +64,7 @@ describe('Reservation and JIT Booking Integration Tests', () => {
       assignedRegions: [regionDoc._id],
       shifts: [
         {
-          dayOfWeek: tomorrow.getDay(),
+          dayOfWeek: tomorrowDayOfWeek,
           startTime: '08:00',
           endTime: '17:00',
           timezone: 'Asia/Karachi',
