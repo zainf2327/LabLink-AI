@@ -12,7 +12,7 @@ export const createPaymentIntent = asyncHandler(async (req: Request, res: Respon
 
   const validated = req.body;
 
-  const result = await paymentService.createPaymentIntent(req.user.id, validated.bookingId);
+  const result = await paymentService.createPaymentIntent(req.user.id, validated.reservationId || validated.bookingId);
 
   res.status(200).json({
     success: true,

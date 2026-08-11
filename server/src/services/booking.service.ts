@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 import Booking, { IBooking } from '../models/Booking.model.js';
+import Reservation from '../models/Reservation.model.js';
+import { AssignmentService } from './assignment.service.js';
 import Test from '../models/Test.model.js';
 import Coupon from '../models/Coupon.model.js';
 import FamilyMember from '../models/FamilyMember.model.js';
@@ -417,6 +419,234 @@ export const bookingService = {
     if (updated) {
       booking.markModified('googleCalendar');
       await booking.save();
+    }
+  },
+
+  mapReservationToBooking(reservation: any) {
+    return {
+      patientId: reservation.userId,
+      forMemberId: reservation.forMemberId,
+      tests: reservation.tests.map((t: any) => ({
+        testId: t.testId,
+        name: t.name,
+        price: t.price,
+      })),
+      totalAmount: reservation.totalAmount,
+      discountAmount: reservation.discountAmount,
+      finalAmount: reservation.finalAmount,
+      walletAmountUsed: reservation.walletAmountUsed,
+      couponId: reservation.couponId,
+      homeSampling: {
+        requested: reservation.requestHomeSampling,
+        address: reservation.streetAddress + (reservation.blockNumber ? `, ${reservation.blockNumber}` : '') + (reservation.landmark ? `, Near ${reservation.landmark}` : '') + `, ${reservation.city}`,
+        scheduledAt: reservation.startTime,
+        assignedStaffId: reservation.staffId,
+        region: reservation.regionId,
+        streetAddress: reservation.streetAddress,
+        blockNumber: reservation.blockNumber,
+        landmark: reservation.landmark,
+        city: reservation.city,
+        country: reservation.country,
+      },
+      notes: reservation.notes,
+    };
+  },
+
+  async handleLatePaymentRecovery(reservation: any, paymentId: string): Promise<IBooking> {
+    logger.warn(`[bookingService] Late payment recovery triggered for reservation ${reservation._id}`);
+    
+    const isFree = await AssignmentService.findBestTechnician(
+      reservation.regionId,
+      reservation.startTime
+    );
+
+    let finalStaffId: mongoose.Types.ObjectId | null = null;
+    let status: 'scheduled' | 'pending_manual_assignment' = 'scheduled';
+
+    if (isFree && isFree._id.toString() === reservation.staffId.toString()) {
+      finalStaffId = reservation.staffId;
+    } else {
+      const alternativeStaff = await AssignmentService.findBestTechnician(
+        reservation.regionId,
+        reservation.startTime
+      );
+      if (alternativeStaff) {
+        finalStaffId = alternativeStaff._id as mongoose.Types.ObjectId;
+      } else {
+        status = 'pending_manual_assignment';
+      }
+    }
+
+    const bookingData = this.mapReservationToBooking(reservation);
+    bookingData.homeSampling.assignedStaffId = finalStaffId;
+
+    const booking = new Booking({
+      ...bookingData,
+      reservationId: reservation._id,
+      paymentId: paymentId !== 'bypass_zero_amount' ? new mongoose.Types.ObjectId(paymentId) : null,
+      status,
+    });
+
+    await booking.save();
+
+    if (status === 'scheduled' && finalStaffId) {
+      this.syncBookingToCalendar(booking).catch((err) => {
+        logger.error(`[LatePaymentRecovery] Calendar sync failed for booking ${booking._id}:`, err);
+      });
+
+      try {
+        const { notifyBookingAssigned, notifyHomeSamplingScheduled } = await import('./notification.service.js');
+
+        notifyHomeSamplingScheduled(
+          booking.patientId.toString(),
+          booking._id.toString()
+        ).catch((err) => {
+          logger.error(`[LatePaymentRecovery] Patient notification failed:`, err);
+        });
+
+        if (booking.homeSampling.scheduledAt) {
+          notifyBookingAssigned(
+            finalStaffId.toString(),
+            booking._id.toString(),
+            booking.homeSampling.scheduledAt
+          ).catch((err) => {
+            logger.error(`[LatePaymentRecovery] Notification failed for staff ${finalStaffId}:`, err);
+          });
+        }
+      } catch (err) {
+        logger.error('[LatePaymentRecovery] Notification trigger failed:', err);
+      }
+    } else {
+      try {
+        const { notifyAdminsPendingAssignment, notifyHomeSamplingPendingAssignment } = await import('./notification.service.js');
+
+        notifyHomeSamplingPendingAssignment(
+          booking.patientId.toString(),
+          booking._id.toString()
+        ).catch((err) => {
+          logger.error(`[LatePaymentRecovery] Patient notification failed:`, err);
+        });
+
+        await notifyAdminsPendingAssignment(booking._id.toString());
+      } catch (err) {
+        logger.error('[LatePaymentRecovery] Admin notification failed:', err);
+      }
+    }
+
+    return booking;
+  },
+
+  async completeReservation(reservationId: string, paymentId: string): Promise<IBooking> {
+    const session = await mongoose.startSession();
+    session.startTransaction();
+
+    try {
+      const reservation = await Reservation.findById(reservationId).session(session);
+      if (!reservation) {
+        throw new AppError('Reservation not found', 404);
+      }
+
+      if (reservation.status === 'COMPLETED') {
+        const booking = await Booking.findOne({ reservationId }).session(session);
+        if (booking) {
+          await session.commitTransaction();
+          session.endSession();
+          return booking;
+        }
+      }
+
+      if (reservation.status !== 'ACTIVE') {
+        throw new AppError(`Reservation is not active (current status: ${reservation.status})`, 400);
+      }
+
+      const now = Date.now();
+      const expiryTime = reservation.expiresAt.getTime();
+      const hardExpiryTime = expiryTime + 5 * 60 * 1000;
+
+      if (now > hardExpiryTime) {
+        reservation.status = 'EXPIRED';
+        await reservation.save({ session });
+        await session.commitTransaction();
+        session.endSession();
+        
+        return await this.handleLatePaymentRecovery(reservation, paymentId);
+      }
+
+      const bookingData = this.mapReservationToBooking(reservation);
+      
+      const booking = new Booking({
+        ...bookingData,
+        reservationId: reservation._id,
+        paymentId: paymentId !== 'bypass_zero_amount' ? new mongoose.Types.ObjectId(paymentId) : null,
+        status: 'scheduled',
+      });
+      await booking.save({ session });
+
+      reservation.status = 'COMPLETED';
+      await reservation.save({ session });
+
+      if (reservation.couponId) {
+        const coupon = await Coupon.findById(reservation.couponId).session(session);
+        if (coupon) {
+          coupon.usedCount += 1;
+          await coupon.save({ session });
+        }
+      }
+
+      if (reservation.walletAmountUsed > 0) {
+        const patient = await User.findById(reservation.userId).session(session);
+        if (patient) {
+          patient.walletBalance = Math.max(0, patient.walletBalance - reservation.walletAmountUsed);
+          await patient.save({ session });
+
+          const WalletTransaction = (await import('../models/WalletTransaction.model.js')).default;
+          const txn = new WalletTransaction({
+            userId: reservation.userId,
+            type: 'debit',
+            amount: reservation.walletAmountUsed,
+            reason: 'booking_payment',
+            bookingId: booking._id,
+            note: `Wallet deducted for booking ${booking._id.toString()}`,
+          });
+          await txn.save({ session });
+        }
+      }
+
+      await session.commitTransaction();
+      session.endSession();
+
+      this.syncBookingToCalendar(booking).catch((err) => {
+        logger.error(`[completeReservation] Calendar sync failed for booking ${booking._id}:`, err);
+      });
+
+      try {
+        const { notifyBookingAssigned, notifyHomeSamplingScheduled } = await import('./notification.service.js');
+
+        notifyHomeSamplingScheduled(
+          booking.patientId.toString(),
+          booking._id.toString()
+        ).catch((err) => {
+          logger.error(`[completeReservation] Patient notification failed:`, err);
+        });
+
+        if (booking.homeSampling.scheduledAt && booking.homeSampling.assignedStaffId) {
+          notifyBookingAssigned(
+            booking.homeSampling.assignedStaffId.toString(),
+            booking._id.toString(),
+            booking.homeSampling.scheduledAt
+          ).catch((err) => {
+            logger.error(`[completeReservation] Notification failed for staff ${booking.homeSampling.assignedStaffId}:`, err);
+          });
+        }
+      } catch (err) {
+        logger.error('[completeReservation] Notification trigger failed:', err);
+      }
+
+      return booking;
+    } catch (error) {
+      await session.abortTransaction();
+      session.endSession();
+      throw error;
     }
   },
 };

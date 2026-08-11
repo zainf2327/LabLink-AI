@@ -338,9 +338,10 @@ export const assignStaff = asyncHandler(async (req: Request, res: Response): Pro
 
   // Trigger Staff Assignment & Reassignment Notifications
   try {
-    const { notifyBookingAssigned, notifyBookingCancelled } = await import('../services/notification.service.js');
+    const { notifyBookingAssigned, notifyBookingCancelled, notifyHomeSamplingScheduled } = await import('../services/notification.service.js');
     if (assignedStaffId && booking.homeSampling.scheduledAt) {
       await notifyBookingAssigned(assignedStaffId, booking._id.toString(), booking.homeSampling.scheduledAt);
+      await notifyHomeSamplingScheduled(booking.patientId.toString(), booking._id.toString());
     }
     if (oldStaffId && oldStaffId.toString() !== assignedStaffId) {
       await notifyBookingCancelled(

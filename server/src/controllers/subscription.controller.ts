@@ -36,6 +36,93 @@ export const getMySubscription = asyncHandler(async (req: Request, res: Response
   });
 });
 
+export const getUpgradePreview = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const { planId } = req.query;
+  if (!planId || typeof planId !== 'string') {
+    res.status(400).json({ success: false, message: 'planId query parameter is required' });
+    return;
+  }
+
+  const plan = await SubscriptionPlan.findById(planId);
+  if (!plan || !plan.isActive) {
+    res.status(400).json({ success: false, message: 'Plan not found or inactive' });
+    return;
+  }
+
+  const existingActive = await Subscription.findOne({
+    userId: req.user.id,
+    status: 'active',
+  });
+
+  if (!existingActive) {
+    res.status(200).json({
+      success: true,
+      data: {
+        isUpgrade: false,
+        proratedDiscount: 0,
+        remainingCost: plan.price,
+        walletBalanceUsed: 0,
+        stripeChargeAmount: plan.price,
+      },
+    });
+    return;
+  }
+
+  if (existingActive.planId.toString() === planId) {
+    res.status(200).json({
+      success: true,
+      data: {
+        isUpgrade: false,
+        proratedDiscount: 0,
+        remainingCost: 0,
+        walletBalanceUsed: 0,
+        stripeChargeAmount: 0,
+        message: 'You are already subscribed to this plan',
+      },
+    });
+    return;
+  }
+
+  if (plan.price <= existingActive.planSnapshot.price) {
+    res.status(400).json({
+      success: false,
+      message: `Upgrading requires choosing a plan priced higher than your current plan ($${existingActive.planSnapshot.price})`,
+    });
+    return;
+  }
+
+  const patient = await User.findById(req.user.id);
+  if (!patient) {
+    res.status(404).json({ success: false, message: 'Patient not found' });
+    return;
+  }
+
+  const proratedDiscount = subscriptionService.calculateRemainingValue(existingActive);
+  const remainingCost = Math.max(0, plan.price - proratedDiscount);
+  const walletBalanceUsed = Math.min(patient.walletBalance, remainingCost);
+  const stripeChargeAmount = remainingCost - walletBalanceUsed;
+
+  res.status(200).json({
+    success: true,
+    data: {
+      isUpgrade: true,
+      currentPlanName: existingActive.planSnapshot.name,
+      currentPlanPrice: existingActive.planSnapshot.price,
+      targetPlanName: plan.name,
+      targetPlanPrice: plan.price,
+      proratedDiscount,
+      remainingCost,
+      walletBalanceUsed,
+      stripeChargeAmount,
+    },
+  });
+});
+
 export const createSubscriptionIntent = asyncHandler(async (req: Request, res: Response): Promise<void> => {
   if (!req.user) {
     res.status(401).json({ success: false, message: 'Unauthorized' });
@@ -61,6 +148,15 @@ export const createSubscriptionIntent = asyncHandler(async (req: Request, res: R
     return;
   }
 
+  // Enforce upgrade pricing rules if they have another active plan
+  if (existingActive && plan.price <= existingActive.planSnapshot.price) {
+    res.status(400).json({
+      success: false,
+      message: `Upgrading requires choosing a plan priced higher than your current plan ($${existingActive.planSnapshot.price})`,
+    });
+    return;
+  }
+
   // Fetch patient wallet balance
   const patient = await User.findById(req.user.id);
   if (!patient) {
@@ -68,8 +164,11 @@ export const createSubscriptionIntent = asyncHandler(async (req: Request, res: R
     return;
   }
 
-  const walletCover = Math.min(patient.walletBalance, plan.price);
-  const stripeAmount = plan.price - walletCover;
+  const proratedDiscount = existingActive ? subscriptionService.calculateRemainingValue(existingActive) : 0;
+  const priceToPay = Math.max(0, plan.price - proratedDiscount);
+
+  const walletCover = Math.min(patient.walletBalance, priceToPay);
+  const stripeAmount = priceToPay - walletCover;
 
   if (stripeAmount === 0) {
     // Zero-price or fully wallet covered bypass
@@ -79,6 +178,7 @@ export const createSubscriptionIntent = asyncHandler(async (req: Request, res: R
       patientId: patient._id,
       amount: 0,
       walletAmountUsed: walletCover,
+      proratedAmount: proratedDiscount,
       currency: 'usd',
       method: 'stripe',
       stripePaymentIntentId: 'bypass_zero_amount_' + new Date().getTime(),
@@ -94,6 +194,7 @@ export const createSubscriptionIntent = asyncHandler(async (req: Request, res: R
         stripePaymentIntentId: payment.stripePaymentIntentId,
         walletAmountUsed: walletCover,
         stripeAmount: 0,
+        proratedAmount: proratedDiscount,
       },
     });
     return;
@@ -114,6 +215,7 @@ export const createSubscriptionIntent = asyncHandler(async (req: Request, res: R
     patientId: patient._id,
     amount: stripeAmount,
     walletAmountUsed: walletCover,
+    proratedAmount: proratedDiscount,
     currency: 'usd',
     method: 'stripe',
     stripePaymentIntentId: intent.id,
@@ -129,6 +231,7 @@ export const createSubscriptionIntent = asyncHandler(async (req: Request, res: R
       stripePaymentIntentId: payment.stripePaymentIntentId,
       walletAmountUsed: walletCover,
       stripeAmount,
+      proratedAmount: proratedDiscount,
     },
   });
 });

@@ -35,6 +35,8 @@ export interface IBooking extends Document {
   finalAmount: number;
   walletAmountUsed: number;
   couponId?: mongoose.Types.ObjectId | null;
+  reservationId?: mongoose.Types.ObjectId | null;
+  paymentId?: mongoose.Types.ObjectId | null;
   homeSampling: IBookingHomeSampling;
   googleCalendar?: IBookingGoogleCalendar;
   notes?: string;
@@ -90,6 +92,8 @@ const BookingSchema: Schema = new Schema(
     finalAmount: { type: Number, required: true, min: 0 },
     walletAmountUsed: { type: Number, required: true, default: 0, min: 0 },
     couponId: { type: Schema.Types.ObjectId, ref: 'Coupon', default: null },
+    reservationId: { type: Schema.Types.ObjectId, ref: 'Reservation', default: null },
+    paymentId: { type: Schema.Types.ObjectId, ref: 'Payment', default: null },
     homeSampling: { type: BookingHomeSamplingSchema, required: true },
     googleCalendar: { type: BookingGoogleCalendarSchema, default: () => ({}) },
     notes: { type: String, trim: true },

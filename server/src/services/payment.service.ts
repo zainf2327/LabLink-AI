@@ -1,6 +1,8 @@
 import mongoose from 'mongoose';
 import Payment from '../models/Payment.model.js';
 import Booking, { IBooking } from '../models/Booking.model.js';
+import Reservation from '../models/Reservation.model.js';
+import { bookingService } from './booking.service.js';
 import Coupon from '../models/Coupon.model.js';
 import User from '../models/User.model.js';
 import WalletTransaction from '../models/WalletTransaction.model.js';
@@ -13,186 +15,281 @@ import logger from '../utils/logger.js';
 export const paymentService = {
   async createPaymentIntent(
     patientId: string,
-    bookingId: string
-  ): Promise<{ clientSecret: string | null; paymentId: string; walletAmountUsed: number; stripeAmount: number }> {
-    const booking = await Booking.findById(bookingId);
-    if (!booking) {
-      throw new AppError('Booking not found', 404);
-    }
+    id: string
+  ): Promise<{ clientSecret: string | null; paymentId: string; walletAmountUsed: number; stripeAmount: number; booking?: IBooking | null }> {
+    const reservation = await Reservation.findById(id);
 
-    if (booking.patientId.toString() !== patientId) {
-      throw new AppError('Forbidden: Booking does not belong to you', 403);
-    }
-
-    if (booking.status !== 'pending_payment') {
-      throw new AppError('Booking is not in pending_payment status', 400);
-    }
-
-    // --- Fetch patient wallet balance ---
-    const patient = await User.findById(patientId);
-    if (!patient) {
-      throw new AppError('Patient not found', 404);
-    }
-
-    // If wallet already applied for this booking (retry scenario), respect existing walletAmountUsed
-    const alreadyAppliedWallet = booking.walletAmountUsed > 0;
-
-    // Determine how much wallet can cover (capped at finalAmount)
-    const walletCover = alreadyAppliedWallet
-      ? booking.walletAmountUsed
-      : Math.min(patient.walletBalance, booking.finalAmount);
-    const stripeAmount = booking.finalAmount - walletCover;
-
-    // 1. Zero-value check (after wallet deduction)
-    if (stripeAmount === 0 || booking.finalAmount === 0) {
-      // Check if we already processed this
-      const existingBypassPayment = await Payment.findOne({
-        bookingId,
-        stripePaymentIntentId: 'bypass_zero_amount',
-      });
-      if (existingBypassPayment) {
-        return {
-          clientSecret: null,
-          paymentId: existingBypassPayment._id.toString(),
-          walletAmountUsed: booking.walletAmountUsed,
-          stripeAmount: 0,
-        };
+    if (reservation) {
+      // 1. Process slot reservation checkout flow
+      if (reservation.userId.toString() !== patientId) {
+        throw new AppError('Forbidden: Reservation does not belong to you', 403);
       }
 
-      // Deduct wallet if covering full amount
+      if (reservation.status !== 'ACTIVE') {
+        throw new AppError(`Reservation is not ACTIVE (current status: ${reservation.status})`, 400);
+      }
+
+      if (Date.now() > reservation.expiresAt.getTime() + 5 * 60 * 1000) {
+        reservation.status = 'EXPIRED';
+        await reservation.save();
+        throw new AppError('Reservation has expired. Please select the slot again.', 400);
+      }
+
+      const stripeAmount = reservation.finalAmount - reservation.walletAmountUsed;
+
+      if (stripeAmount === 0 || reservation.finalAmount === 0) {
+        const existingBypassPayment = await Payment.findOne({
+          reservationId: id,
+          stripePaymentIntentId: 'bypass_zero_amount',
+        });
+        if (existingBypassPayment) {
+          return {
+            clientSecret: null,
+            paymentId: existingBypassPayment._id.toString(),
+            walletAmountUsed: reservation.walletAmountUsed,
+            stripeAmount: 0,
+          };
+        }
+
+        const payment = new Payment({
+          bookingId: null,
+          reservationId: reservation._id,
+          patientId: reservation.userId,
+          amount: 0,
+          currency: 'usd',
+          method: 'stripe',
+          stripePaymentIntentId: 'bypass_zero_amount',
+          status: 'succeeded',
+          paidAt: new Date(),
+        });
+        await payment.save();
+
+        const booking = await bookingService.completeReservation(id, payment._id.toString());
+
+        return { clientSecret: null, paymentId: payment._id.toString(), walletAmountUsed: reservation.walletAmountUsed, stripeAmount: 0, booking };
+      }
+
+      const existingPayment = await Payment.findOne({ reservationId: id });
+      if (existingPayment) {
+        if (existingPayment.status === 'succeeded') {
+          throw new AppError('Payment already completed for this booking', 400);
+        }
+
+        try {
+          const stripeIntent = await stripeService.retrievePaymentIntent(
+            existingPayment.stripePaymentIntentId
+          );
+          
+          if (!reservation.paymentIntentId) {
+            reservation.paymentIntentId = existingPayment.stripePaymentIntentId;
+            reservation.clientSecret = stripeIntent.client_secret;
+            await reservation.save();
+          }
+
+          return {
+            clientSecret: stripeIntent.client_secret,
+            paymentId: existingPayment._id.toString(),
+            walletAmountUsed: reservation.walletAmountUsed,
+            stripeAmount,
+          };
+        } catch (err) {
+          logger.warn('Failed to retrieve existing Stripe PaymentIntent. Creating new one...');
+        }
+      }
+
+      const amountInCents = Math.round(stripeAmount * 100);
+      let intent;
+      try {
+        intent = await stripeService.createPaymentIntent(
+          amountInCents,
+          'usd',
+          reservation._id.toString(),
+          `reservation_${id}`
+        );
+      } catch (err) {
+        reservation.status = 'CANCELLED';
+        await reservation.save();
+        throw err;
+      }
+
+      reservation.paymentIntentId = intent.id;
+      reservation.clientSecret = intent.client_secret;
+      await reservation.save();
+
+      let paymentDoc;
+      if (existingPayment) {
+        existingPayment.stripePaymentIntentId = intent.id;
+        existingPayment.status = 'pending';
+        paymentDoc = await existingPayment.save();
+      } else {
+        paymentDoc = new Payment({
+          reservationId: reservation._id,
+          patientId: reservation.userId,
+          amount: stripeAmount,
+          currency: 'usd',
+          method: 'stripe',
+          stripePaymentIntentId: intent.id,
+          status: 'pending',
+        });
+        await paymentDoc.save();
+      }
+
+      return {
+        clientSecret: intent.client_secret,
+        paymentId: paymentDoc._id.toString(),
+        walletAmountUsed: reservation.walletAmountUsed,
+        stripeAmount,
+      };
+    } else {
+      // 2. Process standard direct booking flow (lab visits)
+      const booking = await Booking.findById(id);
+      if (!booking) {
+        throw new AppError('Booking or Reservation not found with given ID', 404);
+      }
+
+      if (booking.patientId.toString() !== patientId) {
+        throw new AppError('Forbidden: Booking does not belong to you', 403);
+      }
+
+      if (booking.status !== 'pending_payment') {
+        throw new AppError('Booking is not in pending_payment status', 400);
+      }
+
+      const patient = await User.findById(patientId);
+      if (!patient) {
+        throw new AppError('Patient not found', 404);
+      }
+
+      const alreadyAppliedWallet = booking.walletAmountUsed > 0;
+      const walletCover = alreadyAppliedWallet
+        ? booking.walletAmountUsed
+        : Math.min(patient.walletBalance, booking.finalAmount);
+      const stripeAmount = booking.finalAmount - walletCover;
+
+      if (stripeAmount === 0 || booking.finalAmount === 0) {
+        const existingBypassPayment = await Payment.findOne({
+          bookingId: id,
+          stripePaymentIntentId: 'bypass_zero_amount',
+        });
+        if (existingBypassPayment) {
+          return {
+            clientSecret: null,
+            paymentId: existingBypassPayment._id.toString(),
+            walletAmountUsed: booking.walletAmountUsed,
+            stripeAmount: 0,
+          };
+        }
+
+        if (!alreadyAppliedWallet && walletCover > 0) {
+          await paymentService.deductWallet(patient, walletCover, booking);
+        }
+
+        const payment = new Payment({
+          bookingId: booking._id,
+          patientId: booking.patientId,
+          amount: 0,
+          currency: 'usd',
+          method: 'stripe',
+          stripePaymentIntentId: 'bypass_zero_amount',
+          status: 'succeeded',
+          paidAt: new Date(),
+        });
+        await payment.save();
+
+        if (booking.status === 'pending_payment') {
+          booking.status = 'scheduled';
+          await booking.save();
+        }
+
+        if (booking.couponId) {
+          const coupon = await Coupon.findById(booking.couponId);
+          if (coupon) {
+            coupon.usedCount += 1;
+            await coupon.save();
+          }
+        }
+
+        try {
+          await bookingService.syncBookingToCalendar(booking);
+        } catch (err) {
+          logger.error('Failed to sync to Google Calendar on zero payment:', err);
+        }
+
+        return { clientSecret: null, paymentId: payment._id.toString(), walletAmountUsed: walletCover, stripeAmount: 0, booking };
+      }
+
+      const existingPayment = await Payment.findOne({ bookingId: id });
+      if (existingPayment) {
+        if (existingPayment.status === 'succeeded') {
+          throw new AppError('Payment already completed for this booking', 400);
+        }
+
+        try {
+          const stripeIntent = await stripeService.retrievePaymentIntent(
+            existingPayment.stripePaymentIntentId
+          );
+          return {
+            clientSecret: stripeIntent.client_secret,
+            paymentId: existingPayment._id.toString(),
+            walletAmountUsed: booking.walletAmountUsed,
+            stripeAmount,
+          };
+        } catch (err) {
+          logger.warn('Failed to retrieve existing Stripe PaymentIntent. Creating new one...');
+        }
+      }
+
       if (!alreadyAppliedWallet && walletCover > 0) {
         await paymentService.deductWallet(patient, walletCover, booking);
       }
 
-      const payment = new Payment({
-        bookingId: booking._id,
-        patientId: booking.patientId,
-        amount: 0,
-        currency: 'usd',
-        method: 'stripe',
-        stripePaymentIntentId: 'bypass_zero_amount',
-        status: 'succeeded',
-        paidAt: new Date(),
-      });
-      await payment.save();
+      const amountInCents = Math.round(stripeAmount * 100);
+      const intent = await stripeService.createPaymentIntent(
+        amountInCents,
+        'usd',
+        booking._id.toString(),
+        `booking_${id}`
+      );
 
-      // Transition booking to scheduled
-      if (booking.status === 'pending_payment') {
-        booking.status = 'scheduled';
-        await booking.save();
-      }
-
-      // Increment coupon usedCount if applied
-      if (booking.couponId) {
-        const coupon = await Coupon.findById(booking.couponId);
-        if (coupon) {
-          coupon.usedCount += 1;
-          await coupon.save();
-        }
-      }
-
-      // Trigger automatic staff assignment or sync to calendar
-      if (booking.homeSampling.requested) {
-        import('./autoAssign.service.js').then(({ autoAssignStaff }) => {
-          autoAssignStaff(booking._id.toString()).catch((err) => {
-            logger.error('[paymentService Intent] Failed auto assign staff:', err);
-          });
-        });
+      let paymentDoc;
+      if (existingPayment) {
+        existingPayment.stripePaymentIntentId = intent.id;
+        existingPayment.status = 'pending';
+        paymentDoc = await existingPayment.save();
       } else {
-        try {
-          const { bookingService: bService } = await import('./booking.service.js');
-          await bService.syncBookingToCalendar(booking);
-        } catch (err) {
-          logger.error('Failed to sync to Google Calendar on zero payment:', err);
-        }
+        paymentDoc = new Payment({
+          bookingId: booking._id,
+          patientId: booking.patientId,
+          amount: stripeAmount,
+          currency: 'usd',
+          method: 'stripe',
+          stripePaymentIntentId: intent.id,
+          status: 'pending',
+        });
+        await paymentDoc.save();
       }
 
-      return { clientSecret: null, paymentId: payment._id.toString(), walletAmountUsed: walletCover, stripeAmount: 0 };
+      return {
+        clientSecret: intent.client_secret,
+        paymentId: paymentDoc._id.toString(),
+        walletAmountUsed: alreadyAppliedWallet ? booking.walletAmountUsed : walletCover,
+        stripeAmount,
+      };
     }
-
-    // 2. Check for existing payment record (retry flow)
-    const existingPayment = await Payment.findOne({ bookingId });
-    if (existingPayment) {
-      if (existingPayment.status === 'succeeded') {
-        throw new AppError('Payment already completed for this booking', 400);
-      }
-
-      // Retrieve existing PaymentIntent details from Stripe
-      try {
-        const stripeIntent = await stripeService.retrievePaymentIntent(
-          existingPayment.stripePaymentIntentId
-        );
-        return {
-          clientSecret: stripeIntent.client_secret,
-          paymentId: existingPayment._id.toString(),
-          walletAmountUsed: booking.walletAmountUsed,
-          stripeAmount,
-        };
-      } catch (err) {
-        logger.warn('Failed to retrieve existing Stripe PaymentIntent. Creating new one...');
-      }
-    }
-
-    // 3. Deduct wallet balance before creating Stripe intent (if wallet covers partial amount)
-    if (!alreadyAppliedWallet && walletCover > 0) {
-      await paymentService.deductWallet(patient, walletCover, booking);
-    }
-
-    // 4. Create Stripe PaymentIntent for the remaining amount
-    const amountInCents = Math.round(stripeAmount * 100);
-    const intent = await stripeService.createPaymentIntent(
-      amountInCents,
-      'usd',
-      booking._id.toString(),
-      `booking_${bookingId}`
-    );
-
-    let paymentDoc;
-    if (existingPayment) {
-      existingPayment.stripePaymentIntentId = intent.id;
-      existingPayment.status = 'pending';
-      paymentDoc = await existingPayment.save();
-    } else {
-      paymentDoc = new Payment({
-        bookingId: booking._id,
-        patientId: booking.patientId,
-        amount: stripeAmount,
-        currency: 'usd',
-        method: 'stripe',
-        stripePaymentIntentId: intent.id,
-        status: 'pending',
-      });
-      await paymentDoc.save();
-    }
-
-    return {
-      clientSecret: intent.client_secret,
-      paymentId: paymentDoc._id.toString(),
-      walletAmountUsed: alreadyAppliedWallet ? booking.walletAmountUsed : walletCover,
-      stripeAmount,
-    };
   },
 
-  /**
-   * Deducts walletCover from patient's wallet balance, updates booking.walletAmountUsed,
-   * and writes a 'debit' WalletTransaction record. All within a single atomic-ish sequence
-   * (no distributed transaction — acceptable for v1 since these are idempotency-safe).
-   */
   async deductWallet(patient: any, amount: number, booking: IBooking): Promise<void> {
     if (amount <= 0) return;
 
-    // Atomic: decrement wallet balance using $inc to avoid race conditions
     await User.findByIdAndUpdate(
       patient._id,
       { $inc: { walletBalance: -amount } },
       { returnDocument: 'after' }
     );
 
-    // Update booking to record how much wallet contributed
     booking.walletAmountUsed = amount;
     await booking.save();
 
-    // Write debit ledger entry
     const txn = new WalletTransaction({
       userId: patient._id,
       type: 'debit',
@@ -204,26 +301,17 @@ export const paymentService = {
     await txn.save();
   },
 
-  /**
-   * Credits refund amount back to the patient's wallet when a booking is cancelled.
-   * Called from booking.controller.ts after setting booking.status = 'cancelled'.
-   */
   async creditWalletOnCancellation(booking: IBooking): Promise<void> {
-    // Only credit if booking was paid (finalAmount > 0)
     if (booking.finalAmount <= 0) return;
 
-    // Only credit if booking had reached 'scheduled' or beyond (i.e., payment was taken)
-    // The caller (cancelBooking controller) is responsible for checking this precondition.
     const refundAmount = booking.finalAmount;
 
-    // Credit patient wallet using $inc for atomicity
     await User.findByIdAndUpdate(
       booking.patientId,
       { $inc: { walletBalance: refundAmount } },
       { returnDocument: 'after' }
     );
 
-    // Write credit ledger entry
     const txn = new WalletTransaction({
       userId: booking.patientId,
       type: 'credit',
@@ -246,31 +334,23 @@ export const paymentService = {
       throw new AppError('Forbidden: Payment does not belong to you', 403);
     }
 
-    const booking = await Booking.findById(payment.bookingId);
-    if (!booking) {
-      throw new AppError('Booking not found', 404);
-    }
+    await paymentService.processSuccessfulPayment(paymentIntentId, 'confirm_api');
 
-    // Delegate to shared processor
-    await paymentService.processSuccessfulPayment(paymentIntentId);
-
-    // Fetch the updated booking to return
-    const updatedBooking = await Booking.findById(payment.bookingId);
+    const updatedBooking = payment.reservationId
+      ? await Booking.findOne({ reservationId: payment.reservationId })
+      : await Booking.findById(payment.bookingId);
+      
     if (!updatedBooking) {
       throw new AppError('Booking not found', 404);
-    }
-
-    // Check if the payment actually succeeded
-    const updatedPayment = await Payment.findById(payment._id);
-    if (updatedPayment?.status !== 'succeeded') {
-      throw new AppError('Payment not succeeded or still processing', 400);
     }
 
     return updatedBooking;
   },
 
-  async processSuccessfulPayment(paymentIntentId: string): Promise<void> {
-    // Atomically claim this payment to prevent parallel execution races
+  async processSuccessfulPayment(
+    paymentIntentId: string,
+    source: 'webhook' | 'confirm_api' = 'confirm_api'
+  ): Promise<void> {
     const payment = await Payment.findOneAndUpdate(
       { stripePaymentIntentId: paymentIntentId, status: 'pending' },
       { $set: { status: 'succeeded', paidAt: new Date() } },
@@ -278,21 +358,15 @@ export const paymentService = {
     );
 
     if (!payment) {
-      // If not found in pending state, verify if it was already processed successfully
       const processedPayment = await Payment.findOne({ stripePaymentIntentId: paymentIntentId });
       if (processedPayment && processedPayment.status === 'succeeded') {
-        logger.info(`[Webhook/Confirm] Booking payment already processed (Idempotency Hit) for Intent: ${paymentIntentId}`);
+        logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] Booking payment already processed (Idempotency Hit) for Intent: ${paymentIntentId}`);
       }
       return;
     }
 
-    const booking = await Booking.findById(payment.bookingId);
-    if (!booking) return;
-
-    // Verify PaymentIntent with Stripe
     const stripeIntent = await stripeService.retrievePaymentIntent(paymentIntentId);
     if (stripeIntent.status !== 'succeeded') {
-      // Rollback status to pending if verification fails
       await Payment.findOneAndUpdate(
         { stripePaymentIntentId: paymentIntentId },
         { $set: { status: 'pending', paidAt: null } }
@@ -300,42 +374,41 @@ export const paymentService = {
       return;
     }
 
-    // 1. Update coupon count if coupon applied
-    if (booking.couponId) {
-      const coupon = await Coupon.findById(booking.couponId);
-      if (coupon) {
-        coupon.usedCount += 1;
-        await coupon.save();
+    if (payment.reservationId) {
+      // 1. Promote reservation
+      const booking = await bookingService.completeReservation(payment.reservationId!.toString(), payment._id.toString());
+      payment.bookingId = booking._id as mongoose.Types.ObjectId;
+      await payment.save();
+    } else if (payment.bookingId) {
+      // 2. Direct standard booking confirmation
+      const booking = await Booking.findById(payment.bookingId);
+      if (booking) {
+        if (booking.couponId) {
+          const coupon = await Coupon.findById(booking.couponId);
+          if (coupon) {
+            coupon.usedCount += 1;
+            await coupon.save();
+          }
+        }
+        if (booking.status === 'pending_payment') {
+          booking.status = 'scheduled';
+          await booking.save();
+        }
+        try {
+          await bookingService.syncBookingToCalendar(booking);
+        } catch (err) {
+          logger.error('Failed to sync to Google Calendar:', err);
+        }
       }
     }
 
-    // 2. Update booking status before any downstream scheduled-booking side effects
-    if (booking.status === 'pending_payment') {
-      booking.status = 'scheduled';
-      await booking.save();
-    }
-
-    // 3. Trigger automatic staff assignment or sync to calendar
-    if (booking.homeSampling.requested) {
-      import('./autoAssign.service.js').then(({ autoAssignStaff }) => {
-        autoAssignStaff(booking._id.toString()).catch((err) => {
-          logger.error('[paymentService Successful] Failed auto assign staff:', err);
-        });
-      });
-    } else {
-      try {
-        const { bookingService } = await import('./booking.service.js');
-        await bookingService.syncBookingToCalendar(booking);
-      } catch (err) {
-        logger.error('Failed to sync to Google Calendar:', err);
-      }
-    }
-
-    logger.info(`[Confirm Endpoint] processSuccessfulPayment completed successfully for Intent: ${paymentIntentId}`);
+    logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] processSuccessfulPayment completed successfully for Intent: ${paymentIntentId}`);
   },
 
-  async processSuccessfulTopUp(paymentIntentId: string): Promise<{ walletBalance: number; creditAmount: number }> {
-    // Atomically claim this payment to prevent parallel execution races
+  async processSuccessfulTopUp(
+    paymentIntentId: string,
+    source: 'webhook' | 'confirm_api' = 'confirm_api'
+  ): Promise<{ walletBalance: number; creditAmount: number }> {
     const payment = await Payment.findOneAndUpdate(
       { stripePaymentIntentId: paymentIntentId, status: 'pending' },
       { $set: { status: 'succeeded', paidAt: new Date() } },
@@ -343,10 +416,9 @@ export const paymentService = {
     );
 
     if (!payment) {
-      // If not found in pending state, verify if it was already processed
       const processedPayment = await Payment.findOne({ stripePaymentIntentId: paymentIntentId });
       if (processedPayment && processedPayment.status === 'succeeded') {
-        logger.info(`[Webhook/Confirm] Top-up already processed (Idempotency Hit) for Intent: ${paymentIntentId}`);
+        logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] Top-up already processed (Idempotency Hit) for Intent: ${paymentIntentId}`);
         const user = await User.findById(processedPayment.patientId).select('walletBalance');
         return {
           walletBalance: user?.walletBalance ?? 0,
@@ -356,10 +428,8 @@ export const paymentService = {
       throw new AppError('Payment record not found or not in pending state', 404);
     }
 
-    // Verify PaymentIntent with Stripe
     const stripeIntent = await stripeService.retrievePaymentIntent(paymentIntentId);
     if (stripeIntent.status !== 'succeeded') {
-      // Rollback status to pending if verification fails
       await Payment.findOneAndUpdate(
         { stripePaymentIntentId: paymentIntentId },
         { $set: { status: 'pending', paidAt: null } }
@@ -369,7 +439,6 @@ export const paymentService = {
 
     const creditAmount = payment.amount;
 
-    // Atomically increment wallet balance
     const updatedUser = await User.findByIdAndUpdate(
       payment.patientId,
       { $inc: { walletBalance: creditAmount } },
@@ -379,7 +448,6 @@ export const paymentService = {
       throw new AppError('User not found', 404);
     }
 
-    // Write credit ledger entry — store paymentIntentId in note for idempotency
     await WalletTransaction.create({
       userId: payment.patientId,
       type: 'credit',
@@ -388,12 +456,11 @@ export const paymentService = {
       note: paymentIntentId,
     });
 
-    // Fire in-app notification (non-blocking)
     notifyWalletTopUp(payment.patientId.toString(), creditAmount).catch((err) => {
       logger.error('Failed to notify patient of top-up:', err);
     });
 
-    logger.info(`[Webhook/Confirm] Top-up processed successfully for Intent: ${paymentIntentId}. Added $${creditAmount.toFixed(2)} to wallet.`);
+    logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] Top-up processed successfully for Intent: ${paymentIntentId}. Added $${creditAmount.toFixed(2)} to wallet.`);
     return {
       walletBalance: updatedUser.walletBalance,
       creditAmount,

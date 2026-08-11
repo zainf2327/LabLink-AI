@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   getMySubscription,
+  getUpgradePreview,
   createSubscriptionIntent,
   confirmSubscriptionPayment,
   updateActiveFamilyMembers,
@@ -18,6 +19,7 @@ const router = Router();
 
 // Patient endpoints
 router.get('/me', authenticate, authorize('patient'), resolveSubscription, getMySubscription);
+router.get('/upgrade-preview', authenticate, authorize('patient'), resolveSubscription, getUpgradePreview);
 router.post('/create-intent', authenticate, authorize('patient'), resolveSubscription, validate(createSubscriptionSchema), createSubscriptionIntent);
 router.post('/confirm-payment', authenticate, authorize('patient'), resolveSubscription, confirmSubscriptionPayment);
 router.patch('/me/family-members', authenticate, authorize('patient'), resolveSubscription, updateActiveFamilyMembers);

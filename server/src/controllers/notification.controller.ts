@@ -50,7 +50,7 @@ export const markAsRead = asyncHandler(async (req: Request, res: Response): Prom
   const notification = await Notification.findOneAndUpdate(
     { _id: req.params.id, userId: req.user.id },
     { isRead: true },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!notification) {

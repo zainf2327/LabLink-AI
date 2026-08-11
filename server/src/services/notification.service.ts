@@ -72,8 +72,22 @@ export const notifyBookingAssigned = async (staffId: string, bookingId: string, 
   if (staff && staff.email) {
     try {
       const { emailService } = await import('./email.service.js');
-      const address = booking?.homeSampling?.address || 'Not specified';
       const testNames = booking ? booking.tests.map((t: any) => t.name) : [];
+      const patientPhone = booking && (booking.patientId as any) ? (booking.patientId as any).phone || 'Not provided' : 'Not provided';
+      const region = booking?.homeSampling?.region || 'Not specified';
+      
+      const addressParts = booking?.homeSampling 
+        ? [
+            booking.homeSampling.streetAddress,
+            booking.homeSampling.blockNumber,
+            booking.homeSampling.landmark,
+            booking.homeSampling.city,
+            booking.homeSampling.country
+          ].filter(Boolean)
+        : [];
+      const rawAddress = addressParts.length > 0 
+        ? addressParts.join(', ') 
+        : (booking?.homeSampling?.address || 'Not specified');
 
       emailService.sendBookingAssignmentEmail(
         staff.email,
@@ -81,7 +95,9 @@ export const notifyBookingAssigned = async (staffId: string, bookingId: string, 
         bookingId,
         scheduledAt,
         patientName,
-        address,
+        patientPhone,
+        region,
+        rawAddress,
         testNames
       ).catch((err) => {
         console.error('Failed to send booking assignment email to staff:', err);
@@ -177,3 +193,45 @@ export const notifyWalletTopUp = async (userId: string, amount: number) => {
     'general'
   );
 };
+
+/**
+ * Helper to notify a patient that their home sampling booking has been successfully scheduled.
+ */
+export const notifyHomeSamplingScheduled = async (userId: string, bookingId: string) => {
+  const Booking = (await import('../models/Booking.model.js')).default;
+  const booking = await Booking.findById(bookingId);
+  if (!booking) return null;
+  const testNames = booking.tests.map((t: any) => t.name).join(', ');
+  const displayStr = testNames ? `${testNames} (#${bookingId.slice(-6).toUpperCase()})` : `#${bookingId.slice(-6).toUpperCase()}`;
+  const scheduledTime = booking.homeSampling.scheduledAt 
+    ? new Date(booking.homeSampling.scheduledAt).toLocaleString() 
+    : 'scheduled time';
+
+  return createNotification(
+    userId,
+    'Home Sampling Scheduled',
+    `Your home sampling booking for ${displayStr} has been successfully scheduled for ${scheduledTime}.`,
+    'booking',
+    bookingId
+  );
+};
+
+/**
+ * Helper to notify a patient that their home sampling booking is pending manual technician assignment.
+ */
+export const notifyHomeSamplingPendingAssignment = async (userId: string, bookingId: string) => {
+  const Booking = (await import('../models/Booking.model.js')).default;
+  const booking = await Booking.findById(bookingId);
+  if (!booking) return null;
+  const testNames = booking.tests.map((t: any) => t.name).join(', ');
+  const displayStr = testNames ? `${testNames} (#${bookingId.slice(-6).toUpperCase()})` : `#${bookingId.slice(-6).toUpperCase()}`;
+
+  return createNotification(
+    userId,
+    'Booking Placed - Pending Assignment',
+    `Your home sampling booking for ${displayStr} has been placed. We are currently assigning a lab technician to your slot.`,
+    'booking',
+    bookingId
+  );
+};
+

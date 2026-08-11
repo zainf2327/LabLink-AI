@@ -54,8 +54,13 @@ export function getDayBoundsInTimezone(date: Date, timezone: string): { start: D
  * - 20 minutes if the same region.
  * - 45 minutes if different regions.
  */
-export function getRegionTravelBuffer(regionA: string, regionB: string): number {
-  if (regionA === regionB) {
+export function getRegionTravelBuffer(
+  regionA: string | mongoose.Types.ObjectId | undefined | null,
+  regionB: string | mongoose.Types.ObjectId | undefined | null
+): number {
+  const rA = regionA ? regionA.toString().trim() : '';
+  const rB = regionB ? regionB.toString().trim() : '';
+  if (rA === rB) {
     return 20 * 60 * 1000; // 20 minutes in ms
   }
   return 45 * 60 * 1000; // 45 minutes in ms
@@ -233,20 +238,7 @@ export async function autoAssignStaff(bookingId: string): Promise<IUser | null> 
           continue;
         }
 
-        // 2. Standard overlap check (+/- 1 hour)
-        const startTime = new Date(booking.homeSampling.scheduledAt.getTime() - 60 * 60 * 1000);
-        const endTime = new Date(booking.homeSampling.scheduledAt.getTime() + 60 * 60 * 1000);
-        const overlap = await Booking.findOne({
-          'homeSampling.assignedStaffId': staff._id,
-          status: { $in: ['scheduled', 'sample_collected', 'in_lab', 'report_ready'] as const },
-          'homeSampling.scheduledAt': { $gte: startTime, $lte: endTime },
-          _id: { $ne: booking._id },
-        }).session(session);
 
-        logger.debug(`[AutoAssign Debug] Staff: ${staff.name} | Overlap check: ${overlap ? 'CONFLICT' : 'OK'}`);
-        if (overlap) {
-          continue;
-        }
 
         // 3. Dynamic travel buffer check
         const travelConflict = await checkDynamicTravelConflict(
@@ -287,8 +279,11 @@ export async function autoAssignStaff(bookingId: string): Promise<IUser | null> 
 
         logger.warn(`[AutoAssign] No eligible staff found for booking ${bookingId}. Set status to pending_manual_assignment.`);
         
-        // Trigger Admin manual assignment notification
-        import('./notification.service.js').then(({ notifyAdminsPendingAssignment }) => {
+        // Trigger Admin manual assignment & Patient pending notifications
+        import('./notification.service.js').then(({ notifyAdminsPendingAssignment, notifyHomeSamplingPendingAssignment }) => {
+          notifyHomeSamplingPendingAssignment(booking.patientId.toString(), bookingId).catch((err) => {
+            logger.error(`[AutoAssign] Failed to notify patient of pending manual assignment:`, err);
+          });
           notifyAdminsPendingAssignment(bookingId).catch((err) => {
             logger.error(`[AutoAssign] Failed to notify admins for booking ${bookingId}:`, err);
           });
@@ -334,9 +329,12 @@ export async function autoAssignStaff(bookingId: string): Promise<IUser | null> 
         logger.error(`[AutoAssign] Async Google Calendar sync failed for booking ${bookingId}:`, err);
       });
 
-      // Trigger Staff Auto-Assignment Notification
+      // Trigger Staff & Patient Auto-Assignment Notifications
       try {
-        import('./notification.service.js').then(({ notifyBookingAssigned }) => {
+        import('./notification.service.js').then(({ notifyBookingAssigned, notifyHomeSamplingScheduled }) => {
+          notifyHomeSamplingScheduled(booking.patientId.toString(), booking._id.toString()).catch((err) => {
+            logger.error(`[AutoAssign] Failed to notify patient of scheduling:`, err);
+          });
           if (booking.homeSampling.scheduledAt) {
             notifyBookingAssigned(selected._id.toString(), booking._id.toString(), booking.homeSampling.scheduledAt).catch((err) => {
               logger.error(`[AutoAssign] Notification trigger failed for staff ${selected._id}:`, err);

@@ -47,12 +47,13 @@ export const stripeWebhookHandler = async (req: Request, res: Response): Promise
           if (payment.paymentFor === 'subscription') {
             await subscriptionService.confirmSubscriptionPayment(
               payment.patientId.toString(),
-              paymentIntent.id
+              paymentIntent.id,
+              'webhook'
             );
           } else if (payment.paymentFor === 'wallet_topup') {
-            await paymentService.processSuccessfulTopUp(paymentIntent.id);
+            await paymentService.processSuccessfulTopUp(paymentIntent.id, 'webhook');
           } else {
-            await paymentService.processSuccessfulPayment(paymentIntent.id);
+            await paymentService.processSuccessfulPayment(paymentIntent.id, 'webhook');
           }
           logger.info(`[Webhook] Completed processing of successful payment for Intent: ${paymentIntent.id}`);
         } else {

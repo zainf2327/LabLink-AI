@@ -89,7 +89,11 @@ export const assignStaffSchema = z.object({
 });
 
 export const createPaymentIntentSchema = z.object({
-  bookingId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid booking ID'),
+  bookingId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid booking ID').optional(),
+  reservationId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid reservation ID').optional(),
+}).refine((data) => data.bookingId || data.reservationId, {
+  message: "Either bookingId or reservationId must be provided",
+  path: ["bookingId"],
 });
 
 export const confirmPaymentSchema = z.object({

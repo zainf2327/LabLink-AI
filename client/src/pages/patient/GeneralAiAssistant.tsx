@@ -359,7 +359,7 @@ export const GeneralAiAssistant: React.FC = () => {
 
                 <span className="text-[9px] uppercase font-extrabold tracking-widest bg-teal-50 text-teal-600 px-2.5 py-0.5 rounded-full border border-teal-100 flex items-center gap-1.5 shadow-xs shrink-0">
                   <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-ping"></span>
-                  Multi-Report RAG
+                  Multi-Report AI
                 </span>
               </div>
 

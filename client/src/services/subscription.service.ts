@@ -47,6 +47,7 @@ export const subscriptionService = {
       stripePaymentIntentId: string;
       walletAmountUsed: number;
       stripeAmount: number;
+      proratedAmount?: number;
     };
   }> {
     const response = await api.post('/subscriptions/create-intent', { planId });

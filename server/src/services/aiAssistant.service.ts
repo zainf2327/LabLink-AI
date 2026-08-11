@@ -30,15 +30,22 @@ export const aiAssistantService = {
 
       const embeddedChunks = await embeddings.embedDocuments(chunks);
 
-      const namespace = pineconeIndex.namespace(`patient_${patientId}`);
+      const namespaceName = `patient_${patientId}`;
+      const namespace = pineconeIndex.namespace(namespaceName);
 
-      // Delete existing vectors for this specific reportId in the patient's namespace
-      try {
-        await namespace.deleteMany({
-          filter: { reportId: { $eq: reportId } },
-        });
-      } catch (deleteErr: any) {
-        logger.warn('Pinecone deleteMany warning (possibly empty namespace):', deleteErr.message);
+      // Check if the namespace exists in Pinecone before trying to delete from it to avoid warnings
+      const stats = await pineconeIndex.describeIndexStats().catch(() => null);
+      const namespaceExists = stats?.namespaces && stats.namespaces[namespaceName] && stats.namespaces[namespaceName].recordCount > 0;
+
+      if (namespaceExists) {
+        // Delete existing vectors for this specific reportId in the patient's namespace
+        try {
+          await namespace.deleteMany({
+            filter: { reportId: { $eq: reportId } },
+          });
+        } catch (deleteErr: any) {
+          logger.warn('Pinecone deleteMany warning (possibly empty namespace):', deleteErr.message);
+        }
       }
 
       const vectors = chunks.map((chunk: string, i: number) => ({

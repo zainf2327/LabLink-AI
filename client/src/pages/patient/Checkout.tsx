@@ -3,6 +3,7 @@ import { useNavigate, Link, useLocation } from 'react-router-dom';
 import useAuthStore from '../../store/useAuthStore';
 import useCartStore from '../../store/useCartStore';
 import { bookingService } from '../../services/booking.service';
+import { reservationService } from '../../services/reservation.service';
 import type { Booking } from '../../services/booking.service';
 import { walletService } from '../../services/wallet.service';
 import { familyService } from '../../services/family.service';
@@ -25,6 +26,8 @@ import {
   Home,
   FileText,
   Wallet,
+  Clock,
+  AlertCircle,
 } from 'lucide-react';
 import { useToast } from '../../hooks/useToast';
 import { DateTimeSlotPicker } from '../../components/DateTimeSlotPicker';
@@ -81,12 +84,17 @@ const CheckoutForm: React.FC = () => {
   const [couponError, setCouponError] = useState<string | null>(null);
 
   // Flow control states
-  const [step, setStep] = useState<'details' | 'payment' | 'success'>('details');
+  const [step, setStep] = useState<'details' | 'slots' | 'payment' | 'success'>('details');
   const [loading, setLoading] = useState(false);
   const [createdBooking, setCreatedBooking] = useState<any>(null);
   const [paymentSecret, setPaymentSecret] = useState<string | null>(null);
   const [walletAmountUsed, setWalletAmountUsed] = useState<number>(0);
   const [stripeChargeAmount, setStripeChargeAmount] = useState<number>(0);
+  const [refreshCounter, setRefreshCounter] = useState(0);
+
+  // Countdown state
+  const [timeLeft, setTimeLeft] = useState<number>(900);
+  const [showExpiredModal, setShowExpiredModal] = useState(false);
 
   const toast = useToast();
 
@@ -96,28 +104,44 @@ const CheckoutForm: React.FC = () => {
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
   const paramBookingId = searchParams.get('bookingId') || location.state?.bookingId || null;
+  const paramReservationId = searchParams.get('reservationId') || location.state?.reservationId || null;
 
   const [existingBooking, setExistingBooking] = useState<Booking | null>(null);
   const [loadingBooking, setLoadingBooking] = useState<boolean>(false);
+  const [existingReservation, setExistingReservation] = useState<any | null>(null);
+  const [loadingReservation, setLoadingReservation] = useState<boolean>(false);
 
   // Calculate pricing
-  const subtotal = items.reduce((sum, item) => sum + item.price, 0);
+  const isResumingReservation = !!existingReservation;
+  const subtotal = isResumingReservation
+    ? existingReservation.totalAmount
+    : items.reduce((sum, item) => sum + item.price, 0);
   const subDiscountPercent = activeSubscription?.planSnapshot?.testDiscountPercent || 0;
-  const subDiscount = (subDiscountPercent / 100) * subtotal;
+  const subDiscount = isResumingReservation
+    ? existingReservation.discountAmount
+    : (subDiscountPercent / 100) * subtotal;
   const afterSubDiscount = subtotal - subDiscount;
 
-  const discount = appliedCoupon ? appliedCoupon.discountAmount : 0;
+  const discount = isResumingReservation
+    ? 0 // discount is already factored into totalAmount/finalAmount
+    : (appliedCoupon ? appliedCoupon.discountAmount : 0);
   const afterCoupon = Math.max(0, afterSubDiscount - discount);
-  // Wallet covers up to afterCoupon amount
-  const walletApplied = Math.min(walletBalance, afterCoupon);
-  const finalTotal = Math.max(0, afterCoupon - walletApplied);
+
+  const walletApplied = isResumingReservation
+    ? existingReservation.walletAmountUsed
+    : Math.min(walletBalance, afterCoupon);
+
+  const finalTotal = isResumingReservation
+    ? existingReservation.finalAmount
+    : Math.max(0, afterCoupon - walletApplied);
 
   useEffect(() => {
-    // Redirect if cart is empty and not on success step and not loading an existing booking
-    if (!paramBookingId && items.length === 0 && step !== 'success') {
+    // Redirect if cart is empty and not on success step and not loading an existing booking or reservation
+    if (!paramBookingId && !paramReservationId && items.length === 0 && step !== 'success') {
       navigate('/tests');
     }
-  }, [items, navigate, step, paramBookingId]);
+  }, [items, navigate, step, paramBookingId, paramReservationId]);
+
 
 
   useEffect(() => {
@@ -190,6 +214,65 @@ const CheckoutForm: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (step !== 'payment' || !createdBooking || !('expiresAt' in createdBooking)) {
+      return;
+    }
+
+    const expiryTime = new Date(createdBooking.expiresAt).getTime();
+    
+    const calculateTimeLeft = () => {
+      const difference = expiryTime - Date.now();
+      if (difference <= 0) {
+        setTimeLeft(0);
+        setShowExpiredModal(true);
+        return false;
+      }
+      setTimeLeft(Math.floor(difference / 1000));
+      return true;
+    };
+
+    calculateTimeLeft();
+
+    const timer = setInterval(() => {
+      const active = calculateTimeLeft();
+      if (!active) {
+        clearInterval(timer);
+      }
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [step, createdBooking]);
+
+  const handleExpiredModalClose = () => {
+    setShowExpiredModal(false);
+    setPaymentSecret(null);
+    const reservationToRehydrate = existingReservation || createdBooking;
+
+    setExistingReservation(null);
+    setCreatedBooking(null);
+
+    if (reservationToRehydrate && reservationToRehydrate.tests && reservationToRehydrate.tests.length > 0) {
+      const { addItem } = useCartStore.getState();
+      reservationToRehydrate.tests.forEach((t: any) => {
+        addItem({
+          _id: t.testId,
+          name: t.name,
+          price: t.price,
+          isHomeCollectionAvailable: true,
+          type: 'lab',
+          description: '',
+          categoryId: '',
+          duration: '30 mins',
+        });
+      });
+    }
+
+    navigate('/checkout', { replace: true });
+    setStep('slots');
+    toast.info('Your reservation expired. We have restored your tests to the cart. Please select a new appointment date and time slot.');
+  };
+
+  useEffect(() => {
     if (paramBookingId) {
       const loadBooking = async () => {
         setLoadingBooking(true);
@@ -226,6 +309,65 @@ const CheckoutForm: React.FC = () => {
     }
   }, [paramBookingId]);
 
+  useEffect(() => {
+    if (paramReservationId) {
+      const loadReservation = async () => {
+        setLoadingReservation(true);
+        try {
+          const res = await reservationService.getReservationById(paramReservationId);
+          if (res.success && res.data) {
+            const reservation = res.data;
+            if (reservation.status !== 'ACTIVE' || new Date(reservation.expiresAt).getTime() <= Date.now()) {
+              toast.error('This reservation has expired or is not active.');
+              navigate('/tests');
+              return;
+            }
+
+            setExistingReservation(reservation);
+            setCreatedBooking(reservation); // sets state so the countdown timer hook runs
+            setRequestHomeSampling(true);
+            setRegion(reservation.regionId);
+            setStreetAddress(reservation.streetAddress);
+            setBlockNumber(reservation.blockNumber);
+            setLandmark(reservation.landmark);
+            setCity(reservation.city);
+            setCountry(reservation.country);
+            setScheduledAt(new Date(reservation.startTime).toISOString().slice(0, 16));
+            setNotes(reservation.notes);
+
+            // Generate or fetch payment intent for reservation
+            const intentRes = await bookingService.createPaymentIntent(reservation._id, true);
+            if (intentRes.success) {
+              const { clientSecret, walletAmountUsed: wUsed, stripeAmount, booking } = intentRes.data;
+              setWalletAmountUsed(wUsed);
+              setStripeChargeAmount(stripeAmount);
+
+              if (!clientSecret || stripeAmount === 0) {
+                clearCart();
+                if (booking) {
+                  setCreatedBooking(booking);
+                } else {
+                  setCreatedBooking({ ...reservation, status: 'scheduled' });
+                }
+                setStep('success');
+              } else {
+                setPaymentSecret(clientSecret);
+                setStep('payment');
+              }
+            }
+          }
+        } catch (err: any) {
+          toast.error(err.response?.data?.message || 'Failed to load reservation details.');
+          navigate('/tests');
+        } finally {
+          setLoadingReservation(false);
+        }
+      };
+      loadReservation();
+    }
+  }, [paramReservationId, navigate]);
+
+
   const handleApplyCoupon = async () => {
     if (!couponCode.trim()) return;
     setCouponError(null);
@@ -246,20 +388,11 @@ const CheckoutForm: React.FC = () => {
     setCouponCode('');
   };
 
-  const handleDetailsSubmit = async (e: React.FormEvent) => {
+
+
+  const handleDetailsSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Validate appointment scheduling details (required for all)
-    if (!scheduledAt) {
-      toast.error('Please select a scheduled date and time.');
-      return;
-    }
-    if (parseLocalDateTime(scheduledAt) <= new Date()) {
-      toast.error('Appointment slot must be in the future.');
-      return;
-    }
-
-    // Validate home collection eligibility
     if (requestHomeSampling) {
       const unavailableTest = items.find((item) => !item.isHomeCollectionAvailable);
       if (unavailableTest) {
@@ -273,50 +406,111 @@ const CheckoutForm: React.FC = () => {
       }
     }
 
+    setStep('slots');
+  };
+
+  const handleSlotsSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!scheduledAt) {
+      toast.error('Please select a scheduled date and time.');
+      return;
+    }
+    if (parseLocalDateTime(scheduledAt) <= new Date()) {
+      toast.error('Appointment slot must be in the future.');
+      return;
+    }
+
     setLoading(true);
     try {
-      // 1. Create booking (POST /bookings)
-      const bookingRes = await bookingService.createBooking({
-        forMemberId: selectedMemberId || null,
-        tests: items.map((t) => t._id || ''),
-        couponCode: appliedCoupon ? couponCode : null,
-        homeSampling: {
-          requested: requestHomeSampling,
+      if (requestHomeSampling) {
+        const reservationRes = await reservationService.createReservation({
+          forMemberId: selectedMemberId || null,
+          tests: items.map((t) => t._id || ''),
+          couponCode: appliedCoupon ? couponCode : null,
+          region,
+          streetAddress,
+          blockNumber: blockNumber || undefined,
+          landmark: landmark || undefined,
+          city,
+          country,
           scheduledAt: parseLocalDateTime(scheduledAt).toISOString(),
-          region: requestHomeSampling ? region : undefined,
-          streetAddress: requestHomeSampling ? streetAddress : undefined,
-          blockNumber: requestHomeSampling ? blockNumber || undefined : undefined,
-          landmark: requestHomeSampling ? landmark || undefined : undefined,
-          city: requestHomeSampling ? city : undefined,
-          country: requestHomeSampling ? country : undefined,
-        },
-        notes,
-      });
+          notes,
+        });
 
-      if (bookingRes.success) {
-        const booking = bookingRes.data.booking;
-        setCreatedBooking(booking);
+        if (reservationRes.success) {
+          const reservation = reservationRes.data;
+          setCreatedBooking(reservation);
 
-        // 2. Create Payment Intent (also triggers wallet deduction server-side)
-        const intentRes = await bookingService.createPaymentIntent(booking._id);
-        if (intentRes.success) {
-          const { clientSecret, walletAmountUsed: wUsed, stripeAmount } = intentRes.data;
-          setWalletAmountUsed(wUsed);
-          setStripeChargeAmount(stripeAmount);
+          const intentRes = await bookingService.createPaymentIntent(reservation._id, true);
+          if (intentRes.success) {
+            const { clientSecret, walletAmountUsed: wUsed, stripeAmount, booking } = intentRes.data;
+            setWalletAmountUsed(wUsed);
+            setStripeChargeAmount(stripeAmount);
 
-          // 3. Handle Zero-Value / Wallet-Covered Checkout Bypass
-          if (!clientSecret || stripeAmount === 0) {
-            clearCart();
-            setCreatedBooking((prev: any) => prev ? { ...prev, status: 'scheduled' } : prev);
-            setStep('success');
-          } else {
-            setPaymentSecret(clientSecret);
-            setStep('payment');
+            if (!clientSecret || stripeAmount === 0) {
+              clearCart();
+              if (booking) {
+                setCreatedBooking(booking);
+              } else {
+                setCreatedBooking((prev: any) => {
+                  if (!prev) return null;
+                  return { ...prev, status: 'scheduled' };
+                });
+              }
+              setStep('success');
+            } else {
+              setPaymentSecret(clientSecret);
+              setStep('payment');
+            }
+          }
+        }
+      } else {
+        const bookingRes = await bookingService.createBooking({
+          forMemberId: selectedMemberId || null,
+          tests: items.map((t) => t._id || ''),
+          couponCode: appliedCoupon ? couponCode : null,
+          homeSampling: {
+            requested: false,
+            scheduledAt: parseLocalDateTime(scheduledAt).toISOString(),
+          },
+          notes,
+        });
+
+        if (bookingRes.success) {
+          const booking = bookingRes.data.booking;
+          setCreatedBooking(booking);
+
+          const intentRes = await bookingService.createPaymentIntent(booking._id, false);
+          if (intentRes.success) {
+            const { clientSecret, walletAmountUsed: wUsed, stripeAmount, booking: completedBooking } = intentRes.data;
+            setWalletAmountUsed(wUsed);
+            setStripeChargeAmount(stripeAmount);
+
+            if (!clientSecret || stripeAmount === 0) {
+              clearCart();
+              if (completedBooking) {
+                setCreatedBooking(completedBooking);
+              } else {
+                setCreatedBooking((prev: any) => {
+                  if (!prev) return null;
+                  return { ...prev, status: 'scheduled' };
+                });
+              }
+              setStep('success');
+            } else {
+              setPaymentSecret(clientSecret);
+              setStep('payment');
+            }
           }
         }
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.message || 'Failed to create booking. Please try again.');
+      toast.error(err.response?.data?.message || 'Failed to create booking or reservation.');
+      if (err.response?.status === 409) {
+        setRefreshCounter((prev) => prev + 1);
+        setScheduledAt('');
+      }
     } finally {
       setLoading(false);
     }
@@ -370,9 +564,10 @@ const CheckoutForm: React.FC = () => {
           setStep('success');
         }
       }
-    } catch (err: any) {
+    } catch (err) {
+      const apiError = err as { response?: { data?: { message?: string } } };
       toast.error(
-        err.response?.data?.message || 'Payment confirmation failed. Please check card details.'
+        apiError.response?.data?.message || 'Payment confirmation failed. Please check card details.'
       );
     } finally {
       setLoading(false);
@@ -465,16 +660,17 @@ const CheckoutForm: React.FC = () => {
     );
   }
 
-  if (loadingBooking) {
+  if (loadingBooking || loadingReservation) {
     return (
       <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-center items-center">
         <Loader className="animate-spin text-emerald-400" size={36} />
         <p className="text-xs text-zinc-500 uppercase font-bold tracking-widest mt-4">
-          Loading Booking Details...
+          Loading Checkout Details...
         </p>
       </div>
     );
   }
+
 
   return (
     <div className="min-h-screen bg-zinc-950 bg-grid-pattern text-zinc-100 flex flex-col">
@@ -497,11 +693,11 @@ const CheckoutForm: React.FC = () => {
         {/* Left Columns: Form Steps */}
         <div className="lg:col-span-2 space-y-6">
 
-          {step === 'details' ? (
+          {step === 'details' && (
             <form onSubmit={handleDetailsSubmit} className="glassmorphic-card p-6 rounded-3xl space-y-6">
               <h3 className="text-lg font-bold text-zinc-100 flex items-center gap-2 border-b border-zinc-900 pb-3">
                 <MapPin size={18} className="text-emerald-400" />
-                <span>Scheduling & Details</span>
+                <span>Patient & Location Details</span>
               </h3>
 
               {/* Patient Selection */}
@@ -605,7 +801,7 @@ const CheckoutForm: React.FC = () => {
                         <input
                           type="text"
                           value={landmark}
-                          onChange={(e) => setLandmark(e.target.value)}
+                           onChange={(e) => setLandmark(e.target.value)}
                           placeholder="e.g. Near Central Park"
                           className="w-full py-3 px-4 rounded-xl border border-zinc-800/80 bg-zinc-900/40 text-zinc-200 text-sm placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500/50"
                         />
@@ -637,14 +833,6 @@ const CheckoutForm: React.FC = () => {
                 )}
               </div>
 
-              {/* Preferred Date & Time Slot (Always Visible) */}
-              <div className="space-y-2">
-                <DateTimeSlotPicker
-                  value={scheduledAt}
-                  onChange={setScheduledAt}
-                />
-              </div>
-
               {/* Special Notes */}
               <div className="space-y-2">
                 <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">
@@ -658,31 +846,90 @@ const CheckoutForm: React.FC = () => {
                 />
               </div>
 
-              {/* Checkout / Proceed Button */}
               <button
                 type="submit"
-                disabled={loading}
-                className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-850 disabled:text-zinc-500 text-black text-sm font-bold shadow-lg shadow-emerald-500/5 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-black text-sm font-bold shadow-lg shadow-emerald-500/5 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
-                {loading ? (
-                  <>
-                    <Loader className="animate-spin" size={18} />
-                    <span>Creating Booking...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Proceed to Payment</span>
-                    <ArrowRight size={16} />
-                  </>
-                )}
+                <span>Select Appointment Slot</span>
+                <ArrowRight size={16} />
               </button>
             </form>
-          ) : (
+          )}
+
+          {step === 'slots' && (
+            <form onSubmit={handleSlotsSubmit} className="glassmorphic-card p-6 rounded-3xl space-y-6">
+              <h3 className="text-lg font-bold text-zinc-100 flex items-center gap-2 border-b border-zinc-900 pb-3">
+                <Calendar size={18} className="text-emerald-400" />
+                <span>Select Appointment Slot</span>
+              </h3>
+
+              {/* Preferred Date & Time Slot (Always Visible) */}
+              <div className="space-y-2">
+                <DateTimeSlotPicker
+                  key={`${region}-${refreshCounter}`}
+                  value={scheduledAt}
+                  onChange={setScheduledAt}
+                  regionId={region}
+                  requestHomeSampling={requestHomeSampling}
+                />
+              </div>
+
+              {/* Navigation buttons */}
+              <div className="flex gap-4 pt-4 border-t border-zinc-900/60">
+                <button
+                  type="button"
+                  onClick={() => setStep('details')}
+                  className="flex-1 py-3 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 hover:border-zinc-700 text-zinc-300 text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <ArrowLeft size={16} />
+                  <span>Back</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-[2] py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-850 disabled:text-zinc-500 text-black text-sm font-bold shadow-lg shadow-emerald-500/5 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {loading ? (
+                    <>
+                      <Loader className="animate-spin" size={18} />
+                      <span>Reserving Slot...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Proceed to Payment</span>
+                      <ArrowRight size={16} />
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {step === 'payment' && (
             <form onSubmit={handlePaymentSubmit} className="glassmorphic-card p-6 rounded-3xl space-y-6">
               <h3 className="text-lg font-bold text-zinc-100 flex items-center gap-2 border-b border-zinc-900 pb-3">
                 <CreditCard size={18} className="text-emerald-400" />
                 <span>Secure Stripe Checkout</span>
               </h3>
+
+              {createdBooking && 'expiresAt' in createdBooking && (
+                <div className="bg-teal-500/10 border border-teal-500/20 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <Clock size={20} className="text-teal-400 animate-pulse shrink-0" />
+                    <div>
+                      <span className="text-sm font-bold text-zinc-200 block">Slot Reserved!</span>
+                      <span className="text-xs text-zinc-400 block mt-0.5">
+                        Your phlebotomist slot is held for 15 minutes. Please complete payment to confirm.
+                      </span>
+                    </div>
+                  </div>
+                  <div className="bg-zinc-900/80 px-4 py-2 rounded-xl border border-zinc-800 font-mono text-sm font-extrabold text-teal-400">
+                    {Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, '0')}
+                  </div>
+                </div>
+              )}
+
+
 
               <div className="space-y-4">
                 {/* Cardholder Name */}
@@ -696,7 +943,7 @@ const CheckoutForm: React.FC = () => {
                     onChange={(e) => setCardName(e.target.value)}
                     placeholder="Jane Doe"
                     required
-                    className="w-full px-4 py-3 rounded-xl border border-zinc-800/80 bg-zinc-900/40 text-zinc-200 text-sm focus:outline-none focus:border-emerald-500/50"
+                    className="w-full px-4 py-3 rounded-xl bg-white border border-slate-200 text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:border-emerald-500/50 transition-all"
                   />
                 </div>
 
@@ -705,22 +952,22 @@ const CheckoutForm: React.FC = () => {
                   <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">
                     Card Details
                   </label>
-                  <div className="w-full px-4 py-4 rounded-xl border border-zinc-800/80 bg-zinc-900/40 text-zinc-250">
+                  <div className="w-full px-4 py-4 rounded-xl bg-white border border-slate-200 focus-within:border-emerald-500/50 transition-all">
                     <CardElement
                       options={{
                         style: {
                           base: {
-                            color: '#0f172a', // Tailwind zinc-100 dark text
-                            fontFamily: 'Inter, sans-serif',
-                            fontSmoothing: 'antialiased',
+                            color: '#1e293b', // slate-800 text for readability in light container
+                            fontFamily: '"Inter", system-ui, sans-serif',
                             fontSize: '14px',
+                            fontSmoothing: 'antialiased',
                             '::placeholder': {
-                              color: '#94a3b8', // Tailwind zinc-600 light placeholder
+                              color: '#94a3b8', // slate-400 placeholder
                             },
                           },
                           invalid: {
-                            color: '#dc2626', // Tailwind red-400 dark red
-                            iconColor: '#dc2626',
+                            color: '#ef4444',
+                            iconColor: '#ef4444',
                           },
                         },
                       }}
@@ -787,6 +1034,22 @@ const CheckoutForm: React.FC = () => {
                     </div>
                   </div>
                 ))
+              ) : existingReservation ? (
+                existingReservation.tests.map((test: any) => (
+                  <div key={test.testId || test._id} className="flex justify-between items-start gap-4">
+                    <div className="space-y-0.5">
+                      <span className="text-sm font-bold text-zinc-200 line-clamp-1">{test.name}</span>
+                      <span className="text-[10px] text-zinc-500 uppercase font-semibold">
+                        Reserved Test
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <strong className="text-sm text-zinc-300 font-extrabold">
+                        ${test.price.toFixed(2)}
+                      </strong>
+                    </div>
+                  </div>
+                ))
               ) : (
                 items.map((test) => (
                   <div key={test._id} className="flex justify-between items-start gap-4">
@@ -800,7 +1063,7 @@ const CheckoutForm: React.FC = () => {
                       <strong className="text-sm text-zinc-300 font-extrabold">
                         ${test.price.toFixed(2)}
                       </strong>
-                      {step === 'details' && (
+                      {(step === 'details' || step === 'slots') && (
                         <button
                           onClick={() => removeItem(test._id || '')}
                           className="text-zinc-600 hover:text-red-400 transition-colors cursor-pointer"
@@ -815,8 +1078,10 @@ const CheckoutForm: React.FC = () => {
               )}
             </div>
 
+
+
             {/* Coupon Application Block */}
-            {!existingBooking && step === 'details' && (
+            {!existingBooking && !existingReservation && (step === 'details' || step === 'slots') && (
               <div className="border-t border-zinc-900 pt-4 space-y-3">
                 <span className="text-xs font-semibold text-zinc-450 uppercase tracking-wider block">
                   Promo / Coupon Code
@@ -856,7 +1121,6 @@ const CheckoutForm: React.FC = () => {
               </div>
             )}
 
-            {/* Total Details */}
             {existingBooking ? (
               <div className="border-t border-zinc-900 pt-4 space-y-2.5">
                 <div className="flex justify-between text-xs text-zinc-500">
@@ -879,8 +1143,37 @@ const CheckoutForm: React.FC = () => {
                   </strong>
                 </div>
               </div>
+            ) : existingReservation ? (
+              <div className="border-t border-zinc-900 pt-4 space-y-2.5">
+                <div className="flex justify-between text-xs text-zinc-500">
+                  <span>Reservation Code</span>
+                  <span className="text-zinc-300 font-mono text-[10px]">#{existingReservation._id}</span>
+                </div>
+                {existingReservation.walletAmountUsed > 0 && (
+                  <div className="flex justify-between text-xs text-zinc-500">
+                    <span className="text-teal-600 flex items-center gap-1.5 font-semibold">
+                      <Wallet size={11} />
+                      Wallet Applied
+                    </span>
+                    <span className="text-teal-600 font-semibold">-${existingReservation.walletAmountUsed.toFixed(2)}</span>
+                  </div>
+                )}
+                <div className="flex justify-between items-center pt-2.5 border-t border-zinc-900">
+                  <span className="text-sm font-bold text-zinc-200">Amount Due</span>
+                  <strong className="text-xl font-extrabold text-emerald-400">
+                    ${stripeChargeAmount.toFixed(2)}
+                  </strong>
+                </div>
+              </div>
             ) : (
               <div className="border-t border-zinc-900 pt-4 space-y-2.5">
+                {step === 'payment' && createdBooking && (
+                  <div className="flex justify-between text-xs text-zinc-500 border-b border-zinc-900/40 pb-2 mb-2">
+                    <span>Booking Code</span>
+                    <span className="text-zinc-300 font-mono text-[10px]">#{createdBooking._id}</span>
+                  </div>
+                )}
+
                 <div className="flex justify-between text-xs text-zinc-500">
                   <span>Subtotal</span>
                   <span className="text-zinc-300 font-medium">${subtotal.toFixed(2)}</span>
@@ -908,22 +1201,116 @@ const CheckoutForm: React.FC = () => {
                     <span className="text-teal-600 flex items-center gap-1">
                       <Wallet size={11} />
                       Wallet Credit
-                      <span className="text-zinc-600">(bal: ${walletBalance.toFixed(2)})</span>
+                      <span className="text-zinc-650">(bal: ${walletBalance.toFixed(2)})</span>
                     </span>
                     <span className="text-teal-600 font-semibold">-${walletApplied.toFixed(2)}</span>
                   </div>
                 )}
                 <div className="flex justify-between items-center pt-2.5 border-t border-zinc-900">
-                  <span className="text-sm font-bold text-zinc-200">You Pay</span>
+                  <span className="text-sm font-bold text-zinc-200">
+                    {step === 'payment' ? 'Amount Due' : 'You Pay'}
+                  </span>
                   <strong className="text-xl font-extrabold text-emerald-400">
-                    ${finalTotal.toFixed(2)}
+                    ${(step === 'payment' ? stripeChargeAmount : finalTotal).toFixed(2)}
                   </strong>
+                </div>
+              </div>
+            )}
+
+            {/* Selected Booking Details (Only visible if we have selected details) */}
+            {(step === 'slots' || step === 'payment') && (
+              <div className="border-t border-zinc-900 pt-4 space-y-3">
+                <span className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-widest block">
+                  Appointment Details
+                </span>
+                <div className="bg-zinc-900/30 rounded-xl p-3 border border-zinc-800/50 space-y-2 text-xs text-zinc-400">
+                  <div className="flex justify-between">
+                    <span>Patient:</span>
+                    <strong className="text-zinc-300 font-bold">
+                      {selectedMemberId
+                        ? familyMembers.find((m) => m._id === selectedMemberId)?.name
+                        : `${user?.name} (Self)`}
+                    </strong>
+                  </div>
+                  {requestHomeSampling ? (
+                    <>
+                      <div className="flex justify-between">
+                        <span>Type:</span>
+                        <strong className="text-teal-400 font-bold">Home Sampling</strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Region:</span>
+                        <strong className="text-zinc-300 font-semibold">
+                          {availableRegions.find((r) => r._id === region)?.name || region}
+                        </strong>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Address:</span>
+                        <strong className="text-zinc-300 font-semibold text-right max-w-[150px] truncate" title={streetAddress}>
+                          {streetAddress}
+                        </strong>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex justify-between">
+                      <span>Type:</span>
+                      <strong className="text-emerald-400 font-bold">Clinic Visit</strong>
+                    </div>
+                  )}
+                  {scheduledAt && (
+                    <div className="flex justify-between">
+                      <span>Schedule:</span>
+                      <strong className="text-zinc-200 font-bold">
+                        {(() => {
+                          try {
+                            const [d, t] = scheduledAt.split('T');
+                            const dateObj = new Date(d);
+                            return `${dateObj.toLocaleDateString('en-US', {
+                              weekday: 'short',
+                              month: 'short',
+                              day: 'numeric',
+                            })} at ${t}`;
+                          } catch {
+                            return scheduledAt;
+                          }
+                        })()}
+                      </strong>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
           </div>
         </div>
       </main>
+
+      {/* Expiration Modal */}
+      {showExpiredModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="glassmorphic-card max-w-md w-full p-8 rounded-3xl text-center border-red-500/30 flex flex-col items-center gap-6 shadow-2xl">
+            <div className="w-16 h-16 rounded-full bg-red-500/10 border-2 border-red-400 flex items-center justify-center shadow-lg shadow-red-500/5 animate-pulse">
+              <AlertCircle className="text-red-400" size={32} />
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-xl font-extrabold bg-gradient-to-r from-red-400 to-pink-500 bg-clip-text text-transparent">
+                Reservation Expired!
+              </h3>
+              <p className="text-zinc-400 text-sm leading-relaxed">
+                Your 15-minute slot reservation has expired. The technician's slot has been released for other bookings.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleExpiredModalClose}
+              className="w-full py-3 rounded-2xl bg-zinc-900 hover:bg-zinc-850 border border-zinc-800 hover:border-zinc-700 text-zinc-200 text-sm font-semibold transition-all cursor-pointer"
+            >
+              Choose Another Slot
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

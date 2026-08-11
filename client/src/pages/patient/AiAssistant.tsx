@@ -259,7 +259,7 @@ export const AiAssistant: React.FC = () => {
                 <span className="text-zinc-200 font-bold">PDF Document</span>
               </div>
               <div className="flex justify-between">
-                <span>RAG Processing</span>
+                <span>AI Analysis</span>
                 <span className="text-brand-500 flex items-center gap-1.5 font-bold">
                   <span className="w-1.5 h-1.5 rounded-full bg-brand-500 animate-ping"></span>
                   Active
@@ -365,7 +365,7 @@ export const AiAssistant: React.FC = () => {
             <div className="flex items-center gap-2">
               <span className="text-[9px] uppercase font-extrabold tracking-widest bg-teal-50 text-teal-600 px-2.5 py-0.5 rounded-full border border-teal-100 flex items-center gap-1.5 shadow-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-ping"></span>
-                RAG Scoped
+                Report Scoped
               </span>
             </div>
           </div>

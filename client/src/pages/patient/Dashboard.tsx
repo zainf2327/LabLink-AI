@@ -3,6 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import useAuthStore from '../../store/useAuthStore';
 import { bookingService } from '../../services/booking.service';
 import { walletService } from '../../services/wallet.service';
+import { reservationService } from '../../services/reservation.service';
+import type { Reservation } from '../../services/reservation.service';
+
 
 import { reportService } from '../../services/report.service';
 import type { Report } from '../../services/report.service';
@@ -55,6 +58,9 @@ export const PatientDashboard: React.FC = () => {
     tabParam === 'reports' ? 'reports' : 'bookings'
   );
   const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
+  const [activeReservation, setActiveReservation] = useState<Reservation | null>(null);
+  const [reservationTimeLeft, setReservationTimeLeft] = useState<number>(0);
+
 
   useEffect(() => {
     if (tabParam === 'reports') {
@@ -146,6 +152,20 @@ export const PatientDashboard: React.FC = () => {
     }
   };
 
+  const fetchActiveReservation = async () => {
+    try {
+      const res = await reservationService.getActiveReservation();
+      if (res.success && res.data) {
+        setActiveReservation(res.data);
+      } else {
+        setActiveReservation(null);
+      }
+    } catch (err) {
+      console.error('Error fetching active reservation:', err);
+    }
+  };
+
+
   const fetchReports = async () => {
     setReportsLoading(true);
     try {
@@ -222,7 +242,44 @@ export const PatientDashboard: React.FC = () => {
     fetchBookings();
     fetchWallet();
     fetchReports();
+    fetchActiveReservation();
   }, []);
+
+  useEffect(() => {
+    if (!activeReservation) return;
+
+    const expiryTime = new Date(activeReservation.expiresAt).getTime();
+
+    const updateTimer = () => {
+      const diff = expiryTime - Date.now();
+      if (diff <= 0) {
+        setReservationTimeLeft(0);
+        setActiveReservation(null);
+        return false;
+      }
+      setReservationTimeLeft(Math.floor(diff / 1000));
+      return true;
+    };
+
+    const hasTime = updateTimer();
+    if (!hasTime) return;
+
+    const interval = setInterval(() => {
+      const active = updateTimer();
+      if (!active) {
+        clearInterval(interval);
+      }
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [activeReservation]);
+
+  const formatTimeLeft = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  };
+
 
   const handleCancelBooking = (bookingId: string, wasPaid: boolean) => {
     confirm({
@@ -594,34 +651,42 @@ export const PatientDashboard: React.FC = () => {
           )}
 
           {/* Ask LabLink AI Card */}
-          <div className="glassmorphic-card rounded-2xl p-5 border border-zinc-800 bg-white shadow-sm hover:shadow-md hover:scale-[1.002] transition-all duration-300 relative overflow-hidden group">
+          <div className="rounded-3xl p-6 border border-slate-100 bg-gradient-to-br from-white via-indigo-50/10 to-brand-50/15 hover:from-white hover:via-indigo-50/20 hover:to-brand-50/25 shadow-sm hover:shadow-[0_20px_40px_-15px_rgba(99,102,241,0.12)] hover:-translate-y-0.5 transition-all duration-500 relative overflow-hidden group">
             {/* Background glowing effects */}
-            <div className="absolute right-0 top-0 w-32 h-32 bg-brand-500/5 rounded-full blur-2xl pointer-events-none group-hover:bg-brand-500/10 transition-colors" />
-            <div className="absolute left-1/3 bottom-0 w-24 h-24 bg-cyan-500/5 rounded-full blur-2xl pointer-events-none" />
+            <div className="absolute -right-10 -top-10 w-44 h-44 bg-gradient-to-br from-indigo-500/10 to-brand-500/10 rounded-full blur-3xl pointer-events-none group-hover:scale-125 transition-transform duration-700" />
+            <div className="absolute left-1/3 bottom-0 w-32 h-32 bg-cyan-500/5 rounded-full blur-2xl pointer-events-none" />
             
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 relative z-10">
-              <div className="space-y-1.5 max-w-2xl font-sans">
-                <div className="flex items-center gap-2">
-                  <span className="text-[9px] uppercase font-extrabold tracking-widest bg-brand-50 text-brand-600 border border-brand-100 px-2 py-0.5 rounded">
-                    Interactive
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-6 relative z-10">
+              <div className="space-y-3 max-w-2xl font-sans">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50/80 text-indigo-600 text-[9px] font-black uppercase tracking-widest border border-indigo-100/50">
+                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
+                    <span>Interactive</span>
                   </span>
-                  <span className="text-[9px] uppercase font-extrabold tracking-widest bg-teal-50 text-teal-600 border border-teal-100 px-2 py-0.5 rounded">
-                    Autonomous
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-cyan-50/80 text-cyan-600 text-[9px] font-black uppercase tracking-widest border border-cyan-100/50">
+                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-pulse"></span>
+                    <span>Autonomous</span>
                   </span>
                 </div>
-                <h3 className="text-sm md:text-base font-extrabold text-slate-800 flex items-center gap-2">
-                  <Bot size={16} className="text-brand-500 shrink-0" />
-                  <span>Ask LabLink AI</span>
-                </h3>
+                
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-xl bg-gradient-to-tr from-indigo-500/10 to-brand-500/10 border border-indigo-100/40 text-brand-600 shrink-0 shadow-inner group-hover:scale-110 transition-transform duration-300">
+                    <Bot size={18} className="animate-pulse" />
+                  </div>
+                  <h3 className="text-base md:text-lg font-black text-slate-800 tracking-tight">
+                    Ask LabLink AI
+                  </h3>
+                </div>
+                
                 <p className="text-xs text-slate-500 font-medium leading-relaxed">
                   Get instant medical report analysis, track biomarkers over time, and ask question prompts based on your processed diagnostic samples.
                 </p>
               </div>
 
-              <div className="shrink-0 w-full sm:w-auto flex flex-col items-start sm:items-end gap-1.5">
+              <div className="shrink-0 w-full sm:w-auto flex flex-col items-start sm:items-end gap-2">
                 <Link
                   to="/patient/ai-assistant"
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold transition-all shadow-md shadow-brand-500/10 hover:scale-[1.02] cursor-pointer group"
+                  className="relative overflow-hidden w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl bg-gradient-to-r from-brand-600 via-indigo-600 to-indigo-700 hover:from-brand-500 hover:via-indigo-500 hover:to-indigo-600 text-white text-xs font-black tracking-wide shadow-lg shadow-brand-500/25 hover:shadow-brand-500/35 hover:scale-[1.03] active:scale-95 transition-all duration-300 cursor-pointer group"
                 >
                   <Sparkles size={12} className="text-white animate-pulse" />
                   <span>Consult AI Assistant</span>
@@ -837,9 +902,39 @@ export const PatientDashboard: React.FC = () => {
               </button>
             </div>
 
-            {/* Bookings List */}
             {activeTab === 'bookings' && (
               <div className="glassmorphic-card rounded-2xl p-6 relative overflow-hidden group hover:shadow-lg hover:scale-[1.005] transition-all duration-300">
+                {activeReservation && reservationTimeLeft > 0 && (
+                  <div className="mb-6 p-5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 text-amber-500 font-bold text-sm">
+                        <Clock size={16} />
+                        <span>Pending Slot Reservation</span>
+                        <span className="bg-amber-500 text-black px-2 py-0.5 rounded-full text-xs font-black animate-pulse">
+                          {formatTimeLeft(reservationTimeLeft)}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        You have a temporary reservation held for home sampling. Proceed to payment to secure this appointment.
+                      </p>
+                      <div className="text-xs text-slate-600 font-semibold space-y-1">
+                        <div>Tests: <span className="font-normal text-slate-500">{activeReservation.tests.map(t => t.name).join(', ')}</span></div>
+                        <div>Date: <span className="font-normal text-slate-500">{new Date(activeReservation.startTime).toLocaleString()}</span></div>
+                        <div>Amount: <span className="font-normal text-slate-500">${activeReservation.finalAmount.toFixed(2)}</span></div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <Link
+                        to={`/checkout?reservationId=${activeReservation._id}`}
+                        className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-xs font-bold rounded-xl transition-all shadow-md shadow-amber-500/5 hover:scale-[1.02] flex items-center gap-1.5"
+                      >
+                        <CreditCard size={14} />
+                        <span>Pay Now</span>
+                      </Link>
+                    </div>
+                  </div>
+                )}
+
                 <h3 className="text-lg font-bold text-slate-800 mb-6 flex items-center justify-between">
                   <span>My Diagnostic Bookings</span>
                   <Link
@@ -1061,9 +1156,6 @@ export const PatientDashboard: React.FC = () => {
                                             AI Plain-Language Summary
                                           </span>
                                         </div>
-                                        <span className="text-[9px] uppercase font-extrabold tracking-widest bg-brand-50 text-brand-600 px-2.5 py-0.5 rounded-full border border-brand-100">
-                                          Scoped RAG
-                                        </span>
                                       </div>
                                       
                                       {(() => {

@@ -239,6 +239,51 @@ export const swaggerSchemas = {
       updatedAt: { type: 'string', format: 'date-time', example: '2026-07-22T08:16:00.000Z' },
     },
   },
+  Reservation: {
+    type: 'object',
+    properties: {
+      _id: { type: 'string', example: '6a7335f25fde85b3b4071ff0' },
+      userId: { type: 'string', example: '60c72b2f9b1d8a23d4891b23' },
+      staffId: { type: 'string', nullable: true, example: '60c72b2f9b1d8a23d4891b99' },
+      regionId: { type: 'string', example: 'lahore_dha_lahore' },
+      startTime: { type: 'string', format: 'date-time', example: '2026-08-09T06:00:00.000Z' },
+      endTime: { type: 'string', format: 'date-time', example: '2026-08-09T06:30:00.000Z' },
+      totalAmount: { type: 'number', example: 45 },
+      discountAmount: { type: 'number', example: 5 },
+      finalAmount: { type: 'number', example: 40 },
+      walletAmountUsed: { type: 'number', example: 10 },
+      forMemberId: { type: 'string', nullable: true, example: null },
+      tests: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            testId: { type: 'string', example: '60c72b2f9b1d8a23d4891b28' },
+            name: { type: 'string', example: 'Complete Blood Count (CBC)' },
+            price: { type: 'number', example: 15 },
+          },
+        },
+      },
+      couponId: { type: 'string', nullable: true, example: '60c72b2f9b1d8a23d4891b31' },
+      notes: { type: 'string', example: 'Fasting patient' },
+      streetAddress: { type: 'string', example: '123 Main St' },
+      blockNumber: { type: 'string', nullable: true, example: 'Block Y' },
+      landmark: { type: 'string', nullable: true, example: 'Near DHA Phase 3' },
+      city: { type: 'string', example: 'Lahore' },
+      country: { type: 'string', example: 'Pakistan' },
+      requestHomeSampling: { type: 'boolean', example: true },
+      technicianName: { type: 'string', example: 'Dr. John Watson' },
+      regionName: { type: 'string', example: 'DHA Lahore' },
+      couponCode: { type: 'string', nullable: true, example: 'SAVE10' },
+      subscriptionTierUsed: { type: 'string', nullable: true, example: 'gold' },
+      paymentIntentId: { type: 'string', nullable: true, example: 'pi_3MtwKsLkdIwHu7ix28a8C' },
+      clientSecret: { type: 'string', nullable: true, example: 'pi_3MtwKsLkdIwHu7ix28a8C_secret_xxx' },
+      status: { type: 'string', enum: ['ACTIVE', 'COMPLETED', 'EXPIRED', 'CANCELLED'], example: 'ACTIVE' },
+      expiresAt: { type: 'string', format: 'date-time', example: '2026-08-07T13:20:00.000Z' },
+      createdAt: { type: 'string', format: 'date-time', example: '2026-08-07T13:10:00.000Z' },
+      updatedAt: { type: 'string', format: 'date-time', example: '2026-08-07T13:10:00.000Z' },
+    },
+  },
   ErrorResponse: {
     type: 'object',
     properties: {
@@ -1807,6 +1852,114 @@ export const swaggerPaths = {
       },
     },
   },
+  // ------------------ RESERVATIONS ------------------
+  '/reservations/available-slots': {
+    get: {
+      summary: 'Get available 30-minute sampling slots for a region and date',
+      tags: ['Reservations'],
+      parameters: [
+        {
+          in: 'query',
+          name: 'regionId',
+          required: true,
+          schema: { type: 'string' },
+          description: 'The ID of the region',
+          example: 'lahore_dha_lahore'
+        },
+        {
+          in: 'query',
+          name: 'date',
+          required: true,
+          schema: { type: 'string', format: 'date' },
+          description: 'The date in YYYY-MM-DD format',
+          example: '2026-08-09'
+        }
+      ],
+      responses: {
+        200: {
+          description: 'List of available 30-minute time slots (e.g. ["09:00", "09:30"])',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  success: { type: 'boolean', example: true },
+                  data: {
+                    type: 'array',
+                    items: { type: 'string', example: '09:00' }
+                  }
+                }
+              }
+            }
+          }
+        },
+        400: {
+          description: 'Validation or parameter missing error',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        }
+      }
+    }
+  },
+  '/reservations/reserve': {
+    post: {
+      summary: 'Create a temporary slot reservation for patient checkout',
+      tags: ['Reservations'],
+      security: [{ bearerAuth: [] }],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['tests', 'regionId', 'scheduledAt', 'streetAddress', 'city', 'country'],
+              properties: {
+                tests: {
+                  type: 'array',
+                  items: { type: 'string', example: '60c72b2f9b1d8a23d4891b28' },
+                  description: 'List of test IDs'
+                },
+                couponCode: { type: 'string', example: 'SAVE10', nullable: true },
+                regionId: { type: 'string', example: 'lahore_dha_lahore' },
+                scheduledAt: { type: 'string', format: 'date-time', example: '2026-08-09T06:00:00.000Z' },
+                notes: { type: 'string', example: 'Please call before arrival', nullable: true },
+                streetAddress: { type: 'string', example: '123 Main St' },
+                blockNumber: { type: 'string', example: 'Block Y', nullable: true },
+                landmark: { type: 'string', example: 'Near DHA Phase 3', nullable: true },
+                city: { type: 'string', example: 'Lahore' },
+                country: { type: 'string', example: 'Pakistan' },
+                forMemberId: { type: 'string', example: '60c72b2f9b1d8a23d4891b24', nullable: true }
+              }
+            }
+          }
+        }
+      },
+      responses: {
+        201: {
+          description: 'Reservation created successfully',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  success: { type: 'boolean', example: true },
+                  message: { type: 'string', example: 'Slot reserved successfully' },
+                  data: { $ref: '#/components/schemas/Reservation' }
+                }
+              }
+            }
+          }
+        },
+        400: {
+          description: 'Validation failed or missing parameters',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        },
+        409: {
+          description: 'No eligible phlebotomist is available for the selected slot',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/ErrorResponse' } } }
+        }
+      }
+    }
+  },
 
   // ------------------ WEBHOOKS ------------------
   '/webhooks/stripe': {
@@ -1816,6 +1969,7 @@ export const swaggerPaths = {
       responses: {
         200: { description: 'Webhook event processed' },
         400: { description: 'Webhook signature verification failed' },
+        409: { description: 'Concurrency/Conflict error or double booking' }
       },
     },
   },

@@ -88,9 +88,10 @@ export const subscriptionService = {
    */
   async confirmSubscriptionPayment(
     userId: string,
-    paymentIntentId: string
+    paymentIntentId: string,
+    source: 'webhook' | 'confirm_api' = 'confirm_api'
   ): Promise<ISubscription> {
-    logger.info(`[Confirm Endpoint] confirmSubscriptionPayment request received for Intent: ${paymentIntentId}`);
+    logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] confirmSubscriptionPayment request received for Intent: ${paymentIntentId}`);
     // Atomically claim the payment
     const payment = await Payment.findOneAndUpdate(
       { patientId: userId, stripePaymentIntentId: paymentIntentId, status: 'pending' },
@@ -106,12 +107,12 @@ export const subscriptionService = {
       });
       if (processedPayment && processedPayment.status === 'succeeded') {
         if (!processedPayment.subscriptionId) {
-          logger.info(`[Confirm Endpoint] Subscription activation in progress by competing thread for Intent: ${paymentIntentId}`);
+          logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] Subscription activation in progress by competing thread for Intent: ${paymentIntentId}`);
           return { _id: 'in-progress' } as any;
         }
         const existingSub = await Subscription.findById(processedPayment.subscriptionId).populate('planId');
         if (!existingSub) {
-          logger.info(`[Confirm Endpoint] Subscription record not found yet (activation in progress) for Intent: ${paymentIntentId}`);
+          logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] Subscription record not found yet (activation in progress) for Intent: ${paymentIntentId}`);
           return { _id: 'in-progress' } as any;
         }
         return existingSub;
@@ -186,8 +187,12 @@ export const subscriptionService = {
           { session, status: 'active' }
         );
 
-        // 4. Initialize family members
-        newSub = await subscriptionService.initializeFamilyMembers(newSub, plan, { session });
+        // 4. Initialize family members (migrate active family members if it was an upgrade)
+        if (payment.proratedAmount > 0 && existingActive) {
+          newSub = await subscriptionService.migrateFamilyMembersForUpgrade(newSub, existingActive, plan, { session });
+        } else {
+          newSub = await subscriptionService.initializeFamilyMembers(newSub, plan, { session });
+        }
 
         // 5. Update Payment record to link subscriptionId (status was already succeeded)
         await Payment.findOneAndUpdate(
@@ -217,7 +222,7 @@ export const subscriptionService = {
       await session.endSession();
 
       await newSub.populate('planId');
-      logger.info(`[Confirm Endpoint] confirmSubscriptionPayment completed successfully for Intent: ${paymentIntentId}`);
+      logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] confirmSubscriptionPayment completed successfully for Intent: ${paymentIntentId}`);
       return newSub;
     } catch (err) {
       // Rollback payment status if transaction failed
@@ -227,5 +232,58 @@ export const subscriptionService = {
       );
       throw err;
     }
+  },
+
+  /**
+   * Calculates the remaining prorated daily value of an active subscription.
+   */
+  calculateRemainingValue(subscription: ISubscription): number {
+    if (!subscription.expiryDate || subscription.planSnapshot.price === 0) {
+      return 0;
+    }
+    const totalDuration = subscription.expiryDate.getTime() - subscription.startDate.getTime();
+    const remainingDuration = subscription.expiryDate.getTime() - Date.now();
+    if (remainingDuration <= 0 || totalDuration <= 0) {
+      return 0;
+    }
+    const ratio = remainingDuration / totalDuration;
+    return Math.max(0, Math.round(subscription.planSnapshot.price * ratio * 100) / 100);
+  },
+
+  /**
+   * Migrates active family members from an old subscription to an upgraded subscription.
+   */
+  async migrateFamilyMembersForUpgrade(
+    newSubscription: ISubscription,
+    oldSubscription: ISubscription,
+    plan: ISubscriptionPlan,
+    options?: { session?: mongoose.ClientSession }
+  ): Promise<ISubscription> {
+    const session = options?.session;
+    const oldActiveIds = oldSubscription.activeFamilyMemberIds || [];
+    const migratedIds = oldActiveIds.slice(0, plan.maxFamilyMembers);
+
+    const allFamilyMembers = await FamilyMember.find({ userId: newSubscription.userId }).session(session || null);
+
+    if (migratedIds.length > 0) {
+      newSubscription.activeFamilyMemberIds = migratedIds;
+      if (allFamilyMembers.length <= plan.maxFamilyMembers) {
+        newSubscription.activeFamilyMemberIds = allFamilyMembers.map((m) => m._id as mongoose.Types.ObjectId);
+        newSubscription.needsFamilySelection = false;
+      } else {
+        newSubscription.needsFamilySelection = false;
+      }
+    } else {
+      if (allFamilyMembers.length <= plan.maxFamilyMembers) {
+        newSubscription.activeFamilyMemberIds = allFamilyMembers.map((m) => m._id as mongoose.Types.ObjectId);
+        newSubscription.needsFamilySelection = false;
+      } else {
+        newSubscription.activeFamilyMemberIds = [];
+        newSubscription.needsFamilySelection = true;
+      }
+    }
+
+    await newSubscription.save({ session });
+    return newSubscription;
   },
 };

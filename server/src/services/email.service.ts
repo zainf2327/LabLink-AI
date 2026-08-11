@@ -154,7 +154,9 @@ export const emailService = {
     bookingId: string,
     scheduledAt: Date,
     patientName: string,
-    address: string,
+    patientPhone: string,
+    region: string,
+    rawAddress: string,
     tests: string[]
   ): Promise<void> {
     const shortId = bookingId.slice(-6).toUpperCase();
@@ -171,7 +173,9 @@ export const emailService = {
           <p style="margin: 8px 0;"><strong>Booking Reference:</strong> #${shortId}</p>
           <p style="margin: 8px 0;"><strong>Scheduled Time:</strong> ${formattedDate}</p>
           <p style="margin: 8px 0;"><strong>Patient Name:</strong> ${patientName}</p>
-          <p style="margin: 8px 0;"><strong>Collection Address:</strong> ${address}</p>
+          <p style="margin: 8px 0;"><strong>Patient Phone:</strong> ${patientPhone}</p>
+          <p style="margin: 8px 0;"><strong>Region:</strong> ${region}</p>
+          <p style="margin: 8px 0;"><strong>Collection Address:</strong> ${rawAddress}</p>
           <p style="margin: 8px 0;"><strong>Tests Required:</strong></p>
           <ul style="margin: 5px 0; padding-left: 20px;">
             ${tests.map(t => `<li style="margin: 4px 0;">${t}</li>`).join('')}
@@ -187,7 +191,7 @@ export const emailService = {
       </div>
     `;
     
-    const textContent = `Hello, ${staffName}.\nYou have been assigned to collect samples for Booking #${shortId} scheduled at ${formattedDate}.\n\nPatient: ${patientName}\nAddress: ${address}\nTests to perform:\n${tests.map(t => `- ${t}`).join('\n')}\n\nView this booking on your dashboard at: ${env.FRONTEND_URL}/staff/dashboard?search=${bookingId}`;
+    const textContent = `Hello, ${staffName}.\nYou have been assigned to collect samples for Booking #${shortId} scheduled at ${formattedDate}.\n\nPatient: ${patientName}\nPhone: ${patientPhone}\nRegion: ${region}\nAddress: ${rawAddress}\nTests to perform:\n${tests.map(t => `- ${t}`).join('\n')}\n\nView this booking on your dashboard at: ${env.FRONTEND_URL}/staff/dashboard?search=${bookingId}`;
 
     try {
       await resendClient.emails.send({

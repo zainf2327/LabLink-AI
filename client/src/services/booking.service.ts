@@ -1,4 +1,5 @@
 import { api } from './api';
+import type { Reservation } from './reservation.service';
 
 export interface BookingTest {
   testId: string;
@@ -135,7 +136,8 @@ export const bookingService = {
   },
 
   async createPaymentIntent(
-    bookingId: string
+    id: string,
+    isReservation: boolean = false
   ): Promise<{
     success: boolean;
     data: {
@@ -143,9 +145,11 @@ export const bookingService = {
       paymentId: string;
       walletAmountUsed: number;
       stripeAmount: number;
+      booking?: Booking | Reservation;
     };
   }> {
-    const response = await api.post('/payments/create-intent', { bookingId });
+    const payload = isReservation ? { reservationId: id } : { bookingId: id };
+    const response = await api.post('/payments/create-intent', payload);
     return response.data;
   },
 

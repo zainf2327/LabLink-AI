@@ -74,6 +74,7 @@ const MembershipPageContent: React.FC = () => {
   const [stripeIntentId, setStripeIntentId] = useState<string | null>(null);
   const [stripeAmount, setStripeAmount] = useState(0);
   const [walletAmountUsed, setWalletAmountUsed] = useState(0);
+  const [proratedAmount, setProratedAmount] = useState(0);
   const [cardName, setCardName] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
@@ -122,11 +123,12 @@ const MembershipPageContent: React.FC = () => {
     try {
       const res = await subscriptionService.createSubscriptionIntent(plan._id);
       if (res.success) {
-        const { clientSecret: secret, stripePaymentIntentId, walletAmountUsed: walletUsed, stripeAmount: amt } = res.data;
+        const { clientSecret: secret, stripePaymentIntentId, walletAmountUsed: walletUsed, stripeAmount: amt, proratedAmount: prorate } = res.data;
         setClientSecret(secret);
         setStripeIntentId(stripePaymentIntentId);
         setWalletAmountUsed(walletUsed);
         setStripeAmount(amt);
+        setProratedAmount(prorate || 0);
 
         if (!secret || amt === 0) {
           // Zero-price or fully wallet covered bypass
@@ -199,27 +201,7 @@ const MembershipPageContent: React.FC = () => {
     }
   };
 
-  const handleCancelSub = () => {
-    confirm({
-      title: 'Cancel Membership',
-      message: 'Are you sure you want to cancel your subscription? Your access will revert to the Free plan immediately.',
-      variant: 'danger',
-      onConfirm: async () => {
-        setSubmitting(true);
-        try {
-          const res = await subscriptionService.cancelMySubscription();
-          if (res.success) {
-            toast.success('Subscription cancelled successfully.');
-            await fetchData();
-          }
-        } catch (err: any) {
-          toast.error(err.response?.data?.message || 'Failed to cancel subscription.');
-        } finally {
-          setSubmitting(false);
-        }
-      },
-    });
-  };
+
 
   const handleOpenAddModal = () => {
     setEditingMember(null);
@@ -433,17 +415,6 @@ const MembershipPageContent: React.FC = () => {
                   </div>
                 )}
 
-                {activeSub && !activePlanDetails?.isDefault && activeSub.status === 'active' && (
-                  <div className="pt-4 border-t border-zinc-800 flex justify-end">
-                    <button
-                      onClick={handleCancelSub}
-                      disabled={submitting}
-                      className="px-4 py-2 rounded-xl border border-red-500/30 text-red-400 hover:bg-red-500/5 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
-                    >
-                      {submitting ? 'Processing...' : 'Cancel Membership'}
-                    </button>
-                  </div>
-                )}
               </div>
             </div>
 
@@ -594,6 +565,7 @@ const MembershipPageContent: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {plans.map((plan) => {
               const isActivePlan = activePlanId === plan._id;
+              const isDowngrade = activeSub && activeSub.status === 'active' && !activePlanDetails?.isDefault && plan.price <= (activePlanDetails?.price || 0) && !isActivePlan;
               return (
                 <div
                   key={plan._id}
@@ -634,14 +606,16 @@ const MembershipPageContent: React.FC = () => {
                     </ul>
                   </div>
 
-                  <div className="pt-6">
+                  <div className="pt-6" title={isDowngrade ? "Upgrade Only" : undefined}>
                     <button
                       onClick={() => handleSubscribeClick(plan)}
-                      disabled={isActivePlan || submitting}
+                      disabled={isActivePlan || isDowngrade || submitting}
                       className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                         isActivePlan
-                          ? 'bg-zinc-850 border border-zinc-800 text-zinc-500 cursor-not-allowed'
-                          : 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs'
+                          ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 cursor-not-allowed'
+                          : isDowngrade
+                            ? 'bg-zinc-900 border border-zinc-805/80 text-zinc-600 cursor-not-allowed opacity-50'
+                            : 'bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs'
                       }`}
                     >
                       {isActivePlan ? 'Active' : 'Subscribe Plan'}
@@ -781,6 +755,12 @@ const MembershipPageContent: React.FC = () => {
                     <span>Plan Price</span>
                     <span className="text-zinc-300 font-bold">${selectedPlanForCheckout.price.toFixed(2)}</span>
                   </div>
+                  {proratedAmount > 0 && (
+                    <div className="flex justify-between text-xs text-zinc-500">
+                      <span>Prorated Upgrade Credit</span>
+                      <span className="text-emerald-400 font-bold">-${proratedAmount.toFixed(2)}</span>
+                    </div>
+                  )}
                   {walletAmountUsed > 0 && (
                     <div className="flex justify-between text-xs text-zinc-500">
                       <span>Wallet Applied</span>
