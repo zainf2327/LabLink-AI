@@ -206,9 +206,7 @@ export const AiAssistant: React.FC = () => {
       });
       textContent = textContent.trim();
 
-      const isDisclaimer = textContent.toLowerCase().includes('medical disclaimer') || 
-                          textContent.toLowerCase().includes('educational context only') ||
-                          textContent.toLowerCase().includes('not a substitute for advice');
+      const isDisclaimer = textContent.toLowerCase().includes('medical disclaimer: for educational context');
       
       if (isDisclaimer) {
         const cleanText = textContent.replace(/^medical disclaimer:\s*/i, '');

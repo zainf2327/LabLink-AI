@@ -36,6 +36,8 @@ import {
   ChevronDown,
   ChevronUp,
   Bot,
+  Copy,
+  Check,
 } from 'lucide-react';
 
 export const PatientDashboard: React.FC = () => {
@@ -60,6 +62,14 @@ export const PatientDashboard: React.FC = () => {
   const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
   const [activeReservation, setActiveReservation] = useState<Reservation | null>(null);
   const [reservationTimeLeft, setReservationTimeLeft] = useState<number>(0);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const handleCopy = (id: string, textToCopy: string) => {
+    navigator.clipboard.writeText(textToCopy);
+    setCopiedId(id);
+    toast.success('Copied reference code to clipboard!');
+    setTimeout(() => setCopiedId(null), 1500);
+  };
 
 
   useEffect(() => {
@@ -968,9 +978,18 @@ export const PatientDashboard: React.FC = () => {
                         <div className="space-y-2">
                           <div className="flex items-center gap-2.5 flex-wrap">
                             {getStatusIcon(booking.status)}
-                            <span className="text-xs font-mono font-bold text-slate-400 bg-slate-100/80 px-2 py-0.5 rounded border border-slate-200/50">
-                              #{booking._id.substring(18).toUpperCase()}
-                            </span>
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs font-mono font-bold text-slate-450 bg-slate-100/80 px-2 py-0.5 rounded border border-slate-200/50">
+                                #{booking._id.substring(18).toUpperCase()}
+                              </span>
+                              <button
+                                onClick={() => handleCopy(booking._id, booking._id)}
+                                className="p-1 text-slate-400 hover:text-brand-500 rounded hover:bg-slate-100/80 transition-all cursor-pointer"
+                                title="Copy full Booking ID"
+                              >
+                                {copiedId === booking._id ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
+                              </button>
+                            </div>
                             <span className="text-sm font-bold text-slate-700">
                               {booking.tests.map((t) => t.name).join(', ')}
                             </span>
@@ -1077,12 +1096,19 @@ export const PatientDashboard: React.FC = () => {
                             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                               <div className="space-y-1.5 flex-1">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <FileCheck className="text-teal-400" size={16} />
-                                  {report.bookingId && (
-                                    <span className="text-xs font-mono font-bold text-slate-400 bg-slate-100/80 px-2 py-0.5 rounded border border-slate-200/50">
-                                      #{typeof report.bookingId === 'string' ? report.bookingId.slice(-6).toUpperCase() : (report.bookingId as any)._id.slice(-6).toUpperCase()}
-                                    </span>
-                                  )}
+                                    <FileCheck className="text-teal-400" size={16} />
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-xs font-mono font-bold text-slate-450 bg-slate-100/80 px-2 py-0.5 rounded border border-slate-200/50" title="Report ID">
+                                        #{report._id.slice(-6).toUpperCase()}
+                                      </span>
+                                      <button
+                                        onClick={() => handleCopy(report._id, report._id)}
+                                        className="p-1 text-slate-400 hover:text-brand-500 rounded hover:bg-slate-100/80 transition-all cursor-pointer"
+                                        title="Copy full Report ID"
+                                      >
+                                        {copiedId === report._id ? <Check size={11} className="text-emerald-500" /> : <Copy size={11} />}
+                                      </button>
+                                    </div>
                                   <span className="text-sm font-bold text-slate-700">
                                     {getReportTitle(report)}
                                   </span>

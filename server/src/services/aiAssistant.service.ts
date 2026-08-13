@@ -173,10 +173,16 @@ ${primaryContextText}
 ${secondaryContextText}`;
 
       // 5. Construct conversation payload
-      const formattedHistory = chatHistory.map((msg) => ({
-        role: msg.role === 'user' ? 'user' as const : 'assistant' as const,
-        content: msg.content,
-      }));
+      const formattedHistory = chatHistory.map((msg) => {
+        let content = msg.content;
+        if (msg.role === 'assistant') {
+          content = content.split('\n\n---\n')[0];
+        }
+        return {
+          role: msg.role === 'user' ? 'user' as const : 'assistant' as const,
+          content,
+        };
+      });
 
       const messages = [
         { role: 'system' as const, content: systemMessage },
@@ -208,7 +214,8 @@ ${secondaryContextText}`;
   async chatWithGeneralAssistant(
     patientId: string,
     userMessage: string,
-    chatHistory: { role: 'user' | 'assistant'; content: string }[]
+    chatHistory: { role: 'user' | 'assistant'; content: string }[],
+    reportsCatalog: string
   ): Promise<{ fallback: boolean; stream?: any; fallbackMessage?: string; referencedReportIds: string[] }> {
     try {
       // 1. Check if patient has any vectorized records in namespace
@@ -260,14 +267,23 @@ Additionally, you have access to context from the patient's medical reports belo
 Be concise, clear, and empathetic. Do not speculate beyond the data provided.
 Do NOT include any medical disclaimers, advice disclaimers, or warnings about consulting doctors in your response, as the system automatically appends the official disclaimer at the end of the text. Any disclaimer you output will result in an ugly double-disclaimer error.
 
+=== PATIENT REPORTS CATALOG ===
+${reportsCatalog || 'No reports found in catalog.'}
+
 === PATIENT MEDICAL REPORTS CONTEXT ===
 ${contextText}`;
 
       // 5. Construct conversation payload
-      const formattedHistory = chatHistory.map((msg) => ({
-        role: msg.role === 'user' ? 'user' as const : 'assistant' as const,
-        content: msg.content,
-      }));
+      const formattedHistory = chatHistory.map((msg) => {
+        let content = msg.content;
+        if (msg.role === 'assistant') {
+          content = content.split('\n\n---\n')[0];
+        }
+        return {
+          role: msg.role === 'user' ? 'user' as const : 'assistant' as const,
+          content,
+        };
+      });
 
       const messages = [
         { role: 'system' as const, content: systemMessage },

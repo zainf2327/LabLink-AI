@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, User, ChevronDown, Lock, Bell, Menu, X, Calendar, FileText, CreditCard, Check, Trash2 } from 'lucide-react';
+import { LogOut, User, ChevronDown, Lock, Bell, Menu, X, Calendar, FileText, CreditCard, Check, Trash2, ShoppingCart } from 'lucide-react';
 import useAuthStore from '../../store/useAuthStore';
 import useNotificationStore from '../../store/useNotificationStore';
+import useCartStore from '../../store/useCartStore';
 import Logo from '../Logo';
 
 const ROLE_AVATAR_COLORS: Record<string, string> = {
@@ -114,6 +115,8 @@ const Topbar: React.FC<TopbarProps> = ({ pageTitle, isMobileSidebarOpen, onToggl
     deleteNotification,
   } = useNotificationStore();
 
+  const { items: cartItems } = useCartStore();
+
   // Fetch notifications & set up 60s short-polling
   useEffect(() => {
     if (user) {
@@ -175,6 +178,20 @@ const Topbar: React.FC<TopbarProps> = ({ pageTitle, isMobileSidebarOpen, onToggl
 
       {/* Right Side Controls */}
       <div className="flex items-center gap-2 md:gap-3 shrink-0">
+        {/* Shopping Cart Button */}
+        <Link
+          to="/cart"
+          className="relative w-11 h-11 rounded-lg flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+          aria-label="View shopping cart"
+        >
+          <ShoppingCart size={18} className="text-slate-500" />
+          {cartItems.length > 0 && (
+            <span className="absolute top-2 right-2 min-w-4 h-4 px-1 rounded-full bg-emerald-500 text-white text-[9px] font-extrabold flex items-center justify-center border border-white">
+              {cartItems.length}
+            </span>
+          )}
+        </Link>
+
         {/* Notification Bell Dropdown */}
         <div className="relative" ref={notiRef}>
           <button

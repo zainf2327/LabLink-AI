@@ -1,7 +1,34 @@
 import { api } from './api';
 import useAuthStore from '../store/useAuthStore';
+import { authService } from './auth.service';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5001/api/v1';
+
+async function fetchWithTokenRefresh(url: string, options: RequestInit): Promise<Response> {
+  let token = useAuthStore.getState().accessToken;
+  
+  if (!options.headers) options.headers = {};
+  (options.headers as any)['Authorization'] = token ? `Bearer ${token}` : '';
+  
+  let response = await fetch(url, options);
+  
+  if (response.status === 401) {
+    try {
+      const refreshResponse = await authService.refresh();
+      const newToken = refreshResponse.accessToken;
+      
+      useAuthStore.getState().setAccessToken(newToken);
+      
+      (options.headers as any)['Authorization'] = `Bearer ${newToken}`;
+      response = await fetch(url, options);
+    } catch (refreshError) {
+      useAuthStore.getState().logoutStore();
+      throw new Error('Your session has expired. Please log in again.');
+    }
+  }
+  
+  return response;
+}
 
 export interface ReferencedReport {
   _id: string;
@@ -62,13 +89,10 @@ export interface ChatSessionResponse {
 
 export const aiService = {
   async streamChat(message: string, reportId: string): Promise<Response> {
-    const token = useAuthStore.getState().accessToken;
-
-    const response = await fetch(`${API_URL}/ai/chat`, {
+    const response = await fetchWithTokenRefresh(`${API_URL}/ai/chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': token ? `Bearer ${token}` : '',
       },
       body: JSON.stringify({ message, reportId }),
     });
@@ -110,13 +134,10 @@ export const aiService = {
   },
 
   async streamGeneralChat(message: string, sessionId: string): Promise<Response> {
-    const token = useAuthStore.getState().accessToken;
-
-    const response = await fetch(`${API_URL}/ai/general-chat`, {
+    const response = await fetchWithTokenRefresh(`${API_URL}/ai/general-chat`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': token ? `Bearer ${token}` : '',
       },
       body: JSON.stringify({ message, sessionId }),
     });

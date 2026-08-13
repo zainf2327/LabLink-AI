@@ -11,6 +11,7 @@ import Tests from './pages/Tests';
 import PatientDashboard from './pages/patient/Dashboard';
 import Checkout from './pages/patient/Checkout';
 import WalletPage from './pages/patient/WalletPage';
+import { CartPage } from './pages/patient/CartPage';
 import { MembershipPage } from './pages/patient/MembershipPage';
 import AiAssistant from './pages/patient/AiAssistant';
 import { GeneralAiAssistant } from './pages/patient/GeneralAiAssistant';
@@ -56,6 +57,7 @@ export const App: React.FC = () => {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/tests" element={<Tests />} />
+        <Route path="/cart" element={<CartPage />} />
         <Route path="/privacy" element={<PrivacyPolicy />} />
         <Route path="/terms" element={<TermsOfService />} />
         <Route path="/medical-advisory" element={<MedicalAdvisory />} />

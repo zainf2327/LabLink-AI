@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import useAuthStore from '../store/useAuthStore';
 import { Mail, Lock, Shield, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import Logo from '../components/Logo';
 
 export const Login: React.FC = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, isAuthenticated, user, isLoading } = useAuthStore();
 
   const [email, setEmail] = useState('');
@@ -17,11 +18,16 @@ export const Login: React.FC = () => {
   // Redirect if already authenticated
   useEffect(() => {
     if (isAuthenticated && user) {
-      if (user.role === 'admin') navigate('/admin/dashboard', { replace: true });
-      else if (user.role === 'staff') navigate('/staff/dashboard', { replace: true });
-      else navigate('/patient/dashboard', { replace: true });
+      if (user.role === 'admin') {
+        navigate('/admin/dashboard', { replace: true });
+      } else if (user.role === 'staff') {
+        navigate('/staff/dashboard', { replace: true });
+      } else {
+        const from = (location.state as any)?.from?.pathname || '/patient/dashboard';
+        navigate(from, { replace: true });
+      }
     }
-  }, [isAuthenticated, user, navigate]);
+  }, [isAuthenticated, user, navigate, location]);
 
   const validate = () => {
     const errors: { email?: string; password?: string } = {};

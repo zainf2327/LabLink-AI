@@ -370,7 +370,7 @@ export const Landing: React.FC = () => {
           <div className="flex items-center gap-4">
             {cartItems.length > 0 && (
               <Link 
-                to="/checkout" 
+                to="/cart" 
                 className="relative p-2.5 rounded-xl border border-border bg-surface-elevated text-text-secondary hover:bg-surface-muted hover:text-brand-500 hover:border-brand-300 transition-all duration-200 shadow-sm"
                 title="View booking items"
               >

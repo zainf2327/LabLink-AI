@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import useAuthStore from '../store/useAuthStore';
 import useCartStore from '../store/useCartStore';
 import { catalogService } from '../services/catalog.service';
@@ -9,7 +9,6 @@ import { AlertBanner } from '../components/AlertBanner';
 import Logo from '../components/Logo';
 
 export const Tests: React.FC = () => {
-  const navigate = useNavigate();
   const { isAuthenticated, user } = useAuthStore();
 
   const [tests, setTests] = useState<Test[]>([]);
@@ -76,21 +75,16 @@ export const Tests: React.FC = () => {
   const { addItem, removeItem, isInCart, items: cartItems } = useCartStore();
 
   const handleBookClick = (test: Test) => {
-    if (!isAuthenticated) {
-      // Redirect guest to login
-      navigate('/login');
+    if (isInCart(test._id || '')) {
+      removeItem(test._id || '');
+      setBookingFeedback(`Removed "${test.name}" from cart`);
     } else {
-      if (isInCart(test._id || '')) {
-        removeItem(test._id || '');
-        setBookingFeedback(`Removed "${test.name}" from cart`);
-      } else {
-        addItem(test);
-        setBookingFeedback(`Added "${test.name}" to cart!`);
-      }
-      setTimeout(() => {
-        setBookingFeedback(null);
-      }, 3000);
+      addItem(test);
+      setBookingFeedback(`Added "${test.name}" to cart!`);
     }
+    setTimeout(() => {
+      setBookingFeedback(null);
+    }, 3000);
   };
 
   return (
@@ -110,6 +104,19 @@ export const Tests: React.FC = () => {
             </Link>
 
             <div className="flex items-center gap-4">
+              <Link
+                to="/cart"
+                className="relative w-10 h-10 rounded-xl border border-zinc-800 hover:border-zinc-700 bg-zinc-900 flex items-center justify-center text-zinc-400 hover:text-emerald-450 transition-all duration-200"
+                aria-label="View shopping cart"
+              >
+                <ShoppingCart size={18} />
+                {cartItems.length > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-emerald-500 text-black text-[10px] font-extrabold flex items-center justify-center">
+                    {cartItems.length}
+                  </span>
+                )}
+              </Link>
+
               {isAuthenticated ? (
                 <Link
                   to={user?.role === 'admin' ? '/admin/dashboard' : user?.role === 'staff' ? '/staff/dashboard' : '/patient/dashboard'}
@@ -416,7 +423,7 @@ export const Tests: React.FC = () => {
       )}
 
       {/* Floating Cart Widget */}
-      {isAuthenticated && cartItems.length > 0 && (
+      {cartItems.length > 0 && (
         <div className="fixed bottom-6 right-6 z-50 animate-slideUp">
           <div className="glassmorphic-card border-emerald-500/30 p-4 rounded-2xl flex items-center gap-6 shadow-2xl bg-zinc-900/90 backdrop-blur-md">
             <div className="flex items-center gap-3">

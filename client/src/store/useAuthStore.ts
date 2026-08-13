@@ -3,6 +3,7 @@ import type { User } from '../types/auth';
 import { authService } from '../services/auth.service';
 import { setApiToken, setLogoutCallback } from '../services/api';
 import useNotificationStore from './useNotificationStore';
+import { useAiStore } from './useAiStore';
 
 interface AuthState {
   user: User | null;
@@ -39,6 +40,11 @@ const useAuthStore = create<AuthState>((set) => ({
       isLoading: false,
       isCheckingAuth: false,
     });
+    import('./useCartStore')
+      .then(({ useCartStore }) => {
+        useCartStore.getState().clearLocalCart();
+      })
+      .catch((err) => console.error('Failed to clear cart in logoutStore:', err));
   },
 
   login: async (credentials) => {
@@ -52,6 +58,13 @@ const useAuthStore = create<AuthState>((set) => ({
         isAuthenticated: true,
         isLoading: false,
       });
+      // Sync local guest cart items with backend database cart
+      try {
+        const { useCartStore } = await import('./useCartStore');
+        await useCartStore.getState().syncLocalCartWithServer();
+      } catch (cartError) {
+        console.error('Failed to sync cart after login:', cartError);
+      }
     } catch (error) {
       set({ isLoading: false });
       throw error;
@@ -72,6 +85,15 @@ const useAuthStore = create<AuthState>((set) => ({
         isAuthenticated: false,
         isLoading: false,
       });
+      setApiToken(null);
+      useNotificationStore.getState().clearStore();
+      useAiStore.getState().clearStore();
+      try {
+        const { useCartStore } = await import('./useCartStore');
+        useCartStore.getState().clearLocalCart();
+      } catch (cartError) {
+        console.error('Failed to clear cart on logout:', cartError);
+      }
     }
   },
 
@@ -92,6 +114,14 @@ const useAuthStore = create<AuthState>((set) => ({
         user: meResponse.user,
         isAuthenticated: true,
       });
+
+      // Sync local guest cart items with backend database cart
+      try {
+        const { useCartStore } = await import('./useCartStore');
+        await useCartStore.getState().syncLocalCartWithServer();
+      } catch (cartError) {
+        console.error('Failed to sync cart after silent refresh:', cartError);
+      }
     } catch (error) {
       // If silent refresh fails, clear auth states quietly
       set({
@@ -108,6 +138,12 @@ const useAuthStore = create<AuthState>((set) => ({
 setLogoutCallback(() => {
   useAuthStore.getState().logoutStore();
   useNotificationStore.getState().clearStore();
+  useAiStore.getState().clearStore();
+  import('./useCartStore')
+    .then(({ useCartStore }) => {
+      useCartStore.getState().clearLocalCart();
+    })
+    .catch((err) => console.error('Failed to clear cart in logout callback:', err));
 });
 
 export default useAuthStore;

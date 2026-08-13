@@ -29,6 +29,7 @@ interface AiState {
   deleteSession: (sessionId: string) => Promise<void>;
   loadGeneralHistory: (sessionId: string) => Promise<void>;
   sendGeneralMessage: (sessionId: string, message: string) => Promise<void>;
+  clearStore: () => void;
 }
 
 const initialSession = (): SessionState => ({
@@ -47,6 +48,15 @@ export const useAiStore = create<AiState>((set, get) => ({
 
   setActiveSessionId: (sessionId) => {
     set({ activeSessionId: sessionId });
+  },
+
+  clearStore: () => {
+    set({
+      sessions: {},
+      sessionsList: [],
+      activeSessionId: null,
+      sessionsLoading: false,
+    });
   },
 
   // Report-specific actions

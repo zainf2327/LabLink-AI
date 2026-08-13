@@ -318,10 +318,30 @@ export const chatWithGeneralAssistant = asyncHandler(async (req: Request, res: R
     content: message,
   });
 
+  // Query patient's reports to build reports catalog context
+  const reports = await Report.find({ patientId: req.user.id })
+    .populate('bookingId', 'tests')
+    .select('_id bookingId createdAt')
+    .sort({ createdAt: -1 });
+
+  const reportsCatalog = reports
+    .map((r: any, idx: number) => {
+      const booking = r.bookingId as any;
+      const testNames = booking?.tests ? booking.tests.map((t: any) => t.name).join(', ') : 'Unknown Test';
+      const dateStr = new Date(r.createdAt).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+      return `${idx + 1}. Report ID: ${r._id.toString()} | Date: ${dateStr} | Test(s): ${testNames}`;
+    })
+    .join('\n');
+
   const result = await aiAssistantService.chatWithGeneralAssistant(
     req.user.id,
     message,
-    chatHistory
+    chatHistory,
+    reportsCatalog
   );
 
   let citations: any[] = [];

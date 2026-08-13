@@ -28,6 +28,7 @@ import walletRoutes from './routes/wallet.routes.js';
 import regionRoutes from './routes/region.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import reservationRoutes from './routes/reservation.routes.js';
+import cartRoutes from './routes/cart.routes.js';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerSpec } from './config/swagger.js';
 
@@ -182,6 +183,7 @@ app.use('/api/v1/wallet', walletRoutes);
 app.use('/api/v1/regions', regionRoutes);
 app.use('/api/v1/notifications', notificationRoutes);
 app.use('/api/v1/reservations', reservationRoutes);
+app.use('/api/v1/cart', cartRoutes);
 
 // 404 handler for unknown routes
 app.use((req: Request, res: Response, next: NextFunction) => {
