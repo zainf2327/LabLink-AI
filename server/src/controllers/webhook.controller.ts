@@ -71,6 +71,86 @@ export const stripeWebhookHandler = async (req: Request, res: Response): Promise
         }
         break;
       }
+      case 'payment_intent.processing': {
+        const intent = event.data.object as Stripe.PaymentIntent;
+        logger.info(`[Webhook] PaymentIntent is processing: ${intent.id}`);
+        const payment = await Payment.findOne({ stripePaymentIntentId: intent.id });
+        if (payment && payment.status !== 'succeeded') {
+          payment.status = 'pending';
+          await payment.save();
+        }
+        break;
+      }
+      case 'payment_intent.requires_action': {
+        const intent = event.data.object as Stripe.PaymentIntent;
+        logger.info(`[Webhook] PaymentIntent requires action (3DS): ${intent.id}`);
+        const payment = await Payment.findOne({ stripePaymentIntentId: intent.id });
+        if (payment && payment.status !== 'succeeded') {
+          payment.status = 'pending';
+          await payment.save();
+        }
+        break;
+      }
+      case 'payment_intent.canceled': {
+        const intent = event.data.object as Stripe.PaymentIntent;
+        logger.warn(`[Webhook] PaymentIntent was canceled: ${intent.id}`);
+        const payment = await Payment.findOne({ stripePaymentIntentId: intent.id });
+        if (payment && payment.status !== 'succeeded') {
+          payment.status = 'failed';
+          await payment.save();
+        }
+        break;
+      }
+      case 'charge.refunded': {
+        const charge = event.data.object as Stripe.Charge;
+        logger.info(`[Webhook] Received charge.refunded event for Charge: ${charge.id}`);
+        const paymentIntentId = typeof charge.payment_intent === 'string' ? charge.payment_intent : charge.payment_intent?.id;
+        if (paymentIntentId) {
+          const payment = await Payment.findOne({ stripePaymentIntentId: paymentIntentId });
+          if (payment) {
+            payment.status = 'failed';
+            await payment.save();
+
+            if (payment.paymentFor === 'booking' && payment.bookingId) {
+              const Booking = (await import('../models/Booking.model.js')).default;
+              const booking = await Booking.findById(payment.bookingId);
+              if (booking && booking.status !== 'cancelled') {
+                booking.status = 'cancelled';
+                await booking.save();
+
+                try {
+                  const { bookingService } = await import('../services/booking.service.js');
+                  await bookingService.removeCalendarEvents(booking);
+                } catch (err) {
+                  logger.error('Failed to remove Google Calendar events on webhook refund:', err);
+                }
+
+                try {
+                  const { notifyBookingCancelled } = await import('../services/notification.service.js');
+                  await notifyBookingCancelled(booking.patientId.toString(), booking._id.toString(), 'Payment was refunded via Stripe.');
+                  if (booking.homeSampling?.assignedStaffId) {
+                    await notifyBookingCancelled(
+                      booking.homeSampling.assignedStaffId.toString(),
+                      booking._id.toString(),
+                      'Payment was refunded via Stripe. The booking has been cancelled.'
+                    );
+                  }
+                } catch (err) {
+                  logger.error('Failed to trigger booking cancelled notifications on webhook refund:', err);
+                }
+              }
+            } else if (payment.paymentFor === 'subscription' && payment.subscriptionId) {
+              const Subscription = (await import('../models/Subscription.model.js')).default;
+              const sub = await Subscription.findById(payment.subscriptionId);
+              if (sub && sub.status !== 'cancelled') {
+                sub.status = 'cancelled';
+                await sub.save();
+              }
+            }
+          }
+        }
+        break;
+      }
       default:
         // Unexpected event type
         logger.info(`Unhandled event type ${event.type}`);
