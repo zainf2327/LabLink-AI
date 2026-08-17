@@ -374,7 +374,7 @@ export const paymentService = {
     source: 'webhook' | 'confirm_api' = 'confirm_api'
   ): Promise<void> {
     const payment = await Payment.findOneAndUpdate(
-      { stripePaymentIntentId: paymentIntentId, status: 'pending' },
+      { stripePaymentIntentId: paymentIntentId, status: { $in: ['pending', 'failed'] } },
       { $set: { status: 'succeeded', paidAt: new Date() } },
       { returnDocument: 'before' }
     );
@@ -433,7 +433,7 @@ export const paymentService = {
     source: 'webhook' | 'confirm_api' = 'confirm_api'
   ): Promise<{ walletBalance: number; creditAmount: number }> {
     const payment = await Payment.findOneAndUpdate(
-      { stripePaymentIntentId: paymentIntentId, status: 'pending' },
+      { stripePaymentIntentId: paymentIntentId, status: { $in: ['pending', 'failed'] } },
       { $set: { status: 'succeeded', paidAt: new Date() } },
       { returnDocument: 'before' }
     );
@@ -448,7 +448,7 @@ export const paymentService = {
           creditAmount: processedPayment.amount,
         };
       }
-      throw new AppError('Payment record not found or not in pending state', 404);
+      throw new AppError('Payment record not found or not in pending/failed state', 404);
     }
 
     const stripeIntent = await stripeService.retrievePaymentIntent(paymentIntentId);

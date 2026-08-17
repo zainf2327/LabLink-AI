@@ -94,7 +94,7 @@ export const subscriptionService = {
     logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] confirmSubscriptionPayment request received for Intent: ${paymentIntentId}`);
     // Atomically claim the payment
     const payment = await Payment.findOneAndUpdate(
-      { patientId: userId, stripePaymentIntentId: paymentIntentId, status: 'pending' },
+      { patientId: userId, stripePaymentIntentId: paymentIntentId, status: { $in: ['pending', 'failed'] } },
       { $set: { status: 'succeeded', paidAt: new Date() } },
       { returnDocument: 'before' }
     );
@@ -117,7 +117,7 @@ export const subscriptionService = {
         }
         return existingSub;
       }
-      throw new AppError('Payment record not found or already processed', 404);
+      throw new AppError('Payment record not found or already processed (not in pending/failed state)', 404);
     }
 
     // Validate Stripe payment status (skip for zero-cost bypass)
