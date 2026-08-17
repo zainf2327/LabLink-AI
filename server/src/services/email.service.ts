@@ -1,6 +1,7 @@
 import { Resend } from 'resend';
 import { env } from '../config/env.js';
 import logger from '../utils/logger.js';
+import { formatZonedDate } from '../utils/dateFormatter.js';
 
 const resendClient = new Resend(env.RESEND_API_KEY);
 const fromEmail = env.RESEND_FROM_EMAIL || 'LabLink AI <no-reply@mail.zainch.me>';
@@ -161,7 +162,11 @@ export const emailService = {
   ): Promise<void> {
     const shortId = bookingId.slice(-6).toUpperCase();
     const subject = `[LabLink AI] New Booking Assignment - #${shortId}`;
-    const formattedDate = new Date(scheduledAt).toLocaleString();
+    
+    const User = (await import('../models/User.model.js')).default;
+    const staff = await User.findOne({ email });
+    const timezone = staff?.shifts?.[0]?.timezone || 'Asia/Karachi';
+    const formattedDate = formatZonedDate(new Date(scheduledAt), timezone);
     
     const htmlContent = `
       <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">

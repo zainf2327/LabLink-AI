@@ -25,8 +25,5 @@ const CartSchema: Schema = new Schema(
   }
 );
 
-// Indexes
-CartSchema.index({ userId: 1 });
-
 const Cart = mongoose.model<ICart>('Cart', CartSchema);
 export default Cart;

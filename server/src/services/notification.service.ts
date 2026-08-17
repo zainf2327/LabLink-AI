@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Notification from '../models/Notification.model.js';
+import { formatZonedDate, resolveTimezone } from '../utils/dateFormatter.js';
 
 /**
  * Creates a persistent notification for a specific user.
@@ -58,7 +59,9 @@ export const notifyBookingAssigned = async (staffId: string, bookingId: string, 
 
   const patientName = booking && (booking.patientId as any) ? (booking.patientId as any).name : 'Patient';
   const displayStr = `${patientName} (#${bookingId.slice(-6).toUpperCase()})`;
-  const formattedDate = new Date(scheduledAt).toLocaleString();
+  
+  const timezone = staff?.shifts?.[0]?.timezone || 'Asia/Karachi';
+  const formattedDate = formatZonedDate(new Date(scheduledAt), timezone);
 
   const notification = await createNotification(
     staffId,
@@ -203,8 +206,12 @@ export const notifyHomeSamplingScheduled = async (userId: string, bookingId: str
   if (!booking) return null;
   const testNames = booking.tests.map((t: any) => t.name).join(', ');
   const displayStr = testNames ? `${testNames} (#${bookingId.slice(-6).toUpperCase()})` : `#${bookingId.slice(-6).toUpperCase()}`;
+  const staffId = booking.homeSampling?.assignedStaffId;
+  const regionId = booking.homeSampling?.region;
+  const timezone = await resolveTimezone(staffId, regionId);
+
   const scheduledTime = booking.homeSampling.scheduledAt 
-    ? new Date(booking.homeSampling.scheduledAt).toLocaleString() 
+    ? formatZonedDate(new Date(booking.homeSampling.scheduledAt), timezone) 
     : 'scheduled time';
 
   return createNotification(

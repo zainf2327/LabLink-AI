@@ -55,10 +55,11 @@ export const addToCart = asyncHandler(async (req: Request, res: Response): Promi
     return;
   }
 
-  let cart = await Cart.findOne({ userId: req.user.id });
-  if (!cart) {
-    cart = new Cart({ userId: req.user.id, items: [] });
-  }
+  let cart = await Cart.findOneAndUpdate(
+    { userId: req.user.id },
+    { $setOnInsert: { items: [] } },
+    { upsert: true, returnDocument: 'after' }
+  );
 
   // Deduplicate
   const exists = cart.items.some((item) => item.testId.toString() === testId);
@@ -111,10 +112,11 @@ export const syncCart = asyncHandler(async (req: Request, res: Response): Promis
     return;
   }
 
-  let cart = await Cart.findOne({ userId: req.user.id });
-  if (!cart) {
-    cart = new Cart({ userId: req.user.id, items: [] });
-  }
+  let cart = await Cart.findOneAndUpdate(
+    { userId: req.user.id },
+    { $setOnInsert: { items: [] } },
+    { upsert: true, returnDocument: 'after' }
+  );
 
   // Collect existing test IDs in database cart
   const existingTestIds = new Set(cart.items.map((item) => item.testId.toString()));
