@@ -38,15 +38,31 @@ export const stripeService = {
   async retrievePaymentIntent(
     paymentIntentId: string
   ): Promise<{ status: string; client_secret: string | null }> {
-    try {
-      const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
-      return {
-        status: intent.status,
-        client_secret: intent.client_secret,
-      };
-    } catch (error) {
-      logger.error('Error retrieving Stripe PaymentIntent:', error);
-      throw error;
+    const maxRetries = 5;
+    const delayMs = 500;
+
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+      try {
+        const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+        logger.info(`[Stripe Service] Retrieve PaymentIntent ${paymentIntentId} status: ${intent.status} (attempt ${attempt}/${maxRetries})`);
+
+        if (intent.status === 'succeeded' || attempt === maxRetries) {
+          return {
+            status: intent.status,
+            client_secret: intent.client_secret,
+          };
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      } catch (error) {
+        logger.error(`Error retrieving Stripe PaymentIntent (attempt ${attempt}/${maxRetries}):`, error);
+        if (attempt === maxRetries) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
     }
+
+    throw new Error('Unexpected retrieve termination');
   },
 };

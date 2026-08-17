@@ -389,6 +389,7 @@ export const paymentService = {
 
     const stripeIntent = await stripeService.retrievePaymentIntent(paymentIntentId);
     if (stripeIntent.status !== 'succeeded') {
+      logger.warn(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] Stripe Intent status is ${stripeIntent.status} (not succeeded) for Intent: ${paymentIntentId}. Reverting payment status to pending.`);
       await Payment.findOneAndUpdate(
         { stripePaymentIntentId: paymentIntentId },
         { $set: { status: 'pending', paidAt: null } }
