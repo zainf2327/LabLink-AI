@@ -4,6 +4,7 @@ import type { SubscriptionPlan, Subscription } from '../../services/subscription
 import { familyService } from '../../services/family.service';
 import type { FamilyMember } from '../../services/family.service';
 import AppLayout from '../../components/layout/AppLayout';
+import { InteractiveParticles } from '../../components/InteractiveParticles';
 import { useConfirm } from '../../hooks/useConfirm';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js';
@@ -331,7 +332,9 @@ const MembershipPageContent: React.FC = () => {
 
   return (
     <AppLayout pageTitle="Membership & Family">
-      <div className="p-6 max-w-7xl mx-auto space-y-8">
+      <div className="relative min-h-full overflow-hidden">
+        <InteractiveParticles />
+        <div className="relative z-10 p-6 max-w-7xl mx-auto space-y-8">
         
         {/* 1. Header Intro */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -920,6 +923,7 @@ const MembershipPageContent: React.FC = () => {
           </div>
         )}
 
+        </div>
       </div>
     </AppLayout>
   );
