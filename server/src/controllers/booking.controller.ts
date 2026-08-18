@@ -6,6 +6,7 @@ import User from '../models/User.model.js';
 import { bookingService } from '../services/booking.service.js';
 import { paymentService } from '../services/payment.service.js';
 import { calendarService } from '../services/calendar.service.js';
+import { invalidateSlotCache } from '../services/availability.service.js';
 import { createBookingSchema, updateBookingStatusSchema, assignStaffSchema } from '../utils/validators.js';
 import logger from '../utils/logger.js';
 
@@ -267,6 +268,16 @@ export const cancelBooking = asyncHandler(async (req: Request, res: Response): P
     logger.error('Failed to remove Google Calendar events on cancel:', err);
   }
 
+  // Invalidate slot cache so the freed-up slot becomes bookable again
+  if (booking.homeSampling?.requested && booking.homeSampling?.scheduledAt && booking.homeSampling?.region) {
+    invalidateSlotCache(
+      booking.homeSampling.region.toString(),
+      booking.homeSampling.scheduledAt
+    ).catch((err: unknown) => {
+      logger.warn('[cancelBooking] Slot cache invalidation failed (non-fatal):', err);
+    });
+  }
+
   // Trigger Booking Cancelled Notifications
   try {
     const { notifyBookingCancelled } = await import('../services/notification.service.js');
@@ -335,6 +346,16 @@ export const assignStaff = asyncHandler(async (req: Request, res: Response): Pro
   }
 
   await booking.save();
+
+  // Invalidate slot cache — staff assignment confirms the slot is definitively consumed
+  if (booking.homeSampling?.scheduledAt && booking.homeSampling?.region) {
+    invalidateSlotCache(
+      booking.homeSampling.region.toString(),
+      booking.homeSampling.scheduledAt
+    ).catch((err: unknown) => {
+      logger.warn('[assignStaff] Slot cache invalidation failed (non-fatal):', err);
+    });
+  }
 
   // Trigger Staff Assignment & Reassignment Notifications
   try {

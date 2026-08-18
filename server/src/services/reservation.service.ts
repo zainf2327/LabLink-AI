@@ -7,6 +7,7 @@ import FamilyMember from '../models/FamilyMember.model.js';
 import Subscription from '../models/Subscription.model.js';
 import Region from '../models/Region.model.js';
 import { AssignmentService, getZonedInstant } from './assignment.service.js';
+import { invalidateSlotCache } from './availability.service.js';
 import { AppError } from '../utils/AppError.js';
 import logger from '../utils/logger.js';
 
@@ -285,6 +286,13 @@ export const ReservationService = {
 
         await session.commitTransaction();
         session.endSession();
+
+        // Invalidate cached slot availability for this region+date so the booked slot
+        // is no longer shown as available. Non-blocking — Redis failure must never
+        // affect an already-committed reservation.
+        invalidateSlotCache(region, startTime).catch((err: unknown) => {
+          logger.warn('[ReservationService] Slot cache invalidation failed (non-fatal):', err);
+        });
 
         logger.info(`[ReservationService] Created ACTIVE reservation ${reservation._id} for staff ${assignedStaff.email}`);
         return reservation;
