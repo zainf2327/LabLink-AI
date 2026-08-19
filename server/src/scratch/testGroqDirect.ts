@@ -15,7 +15,7 @@ async function test() {
           content: 'Explain RAG in one sentence.',
         },
       ],
-      model: 'llama3-8b-8192', // Use a standard, smaller model for testing
+      model: 'openai/gpt-oss-20b', // Use a standard, smaller model for testing
     });
 
     console.log('Success! Response from Groq:');
