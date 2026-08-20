@@ -205,7 +205,14 @@ export const StaffDashboard: React.FC<{ defaultTab?: 'my_assignments' | 'all_boo
     try {
       const res = await reportService.uploadReport(bookingId, file);
       if (res.success) {
-        toast.success('Report uploaded successfully! Booking status updated to Report Ready.');
+        const report = res.data.report;
+        if (!report.vectorized || !report.summary) {
+          toast.warning(
+            `Report uploaded successfully! Note: AI processing could not be fully completed at this time (Vectorized: ${report.vectorized ? 'Yes' : 'No'}, Summary: ${report.summary ? 'Yes' : 'No'}). The patient can retry it from their dashboard.`
+          );
+        } else {
+          toast.success('Report uploaded successfully! Booking status updated to Report Ready.');
+        }
         fetchBookings();
       }
     } catch (err: any) {

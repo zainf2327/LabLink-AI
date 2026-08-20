@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useParams, Link, useNavigate, useLocation } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   ArrowLeft,
   Send,
@@ -14,12 +15,17 @@ import {
   FileText,
   FileDown,
   Compass,
+  AlertTriangle,
+  RefreshCw,
+  Loader,
 } from 'lucide-react';
 import useAuthStore from '../../store/useAuthStore';
 import { useAiStore } from '../../store/useAiStore';
 import { reportService } from '../../services/report.service';
 import type { Report } from '../../services/report.service';
 import AppLayout from '../../components/layout/AppLayout';
+import { useToast } from '../../components/Toast';
+
 
 // Suggestion chips when chat is empty
 const SUGGESTION_CHIPS = [
@@ -45,7 +51,7 @@ const SUGGESTION_CHIPS = [
   },
 ];
 
-// Left-pane quick shortcut questions
+
 const LEFT_PANEL_SHORTCUTS = [
   {
     title: 'Explain Out-of-Range Metrics',
@@ -73,6 +79,9 @@ export const AiAssistant: React.FC = () => {
   const [report, setReport] = useState<Report | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [isSummaryExpanded, setIsSummaryExpanded] = useState(false);
+  const [retryingAI, setRetryingAI] = useState(false);
+  const toast = useToast();
+
 
   const location = useLocation();
   const initialPromptProcessed = useRef(false);
@@ -90,7 +99,25 @@ export const AiAssistant: React.FC = () => {
     }
   }, [reportId, location, sendMessage, navigate]);
 
+  const handleRetryAI = async () => {
+    if (!reportId) return;
+    setRetryingAI(true);
+    try {
+      const res = await reportService.retryReportAI(reportId);
+      if (res.success && res.data?.report) {
+        setReport(res.data.report);
+        toast.success(res.message || 'AI processing completed successfully.');
+      }
+    } catch (err: any) {
+      console.error('Failed to retry AI processing:', err);
+      toast.error(err.response?.data?.message || 'Failed to retry AI processing.');
+    } finally {
+      setRetryingAI(false);
+    }
+  };
+
   const session = reportId ? sessions[reportId] : null;
+
   const messages = session?.messages || [];
   const isStreaming = session?.isStreaming || false;
   const streamingContent = session?.streamingContent || '';
@@ -182,19 +209,61 @@ export const AiAssistant: React.FC = () => {
     }
   };
 
+  // Helper to safely render <br /> tags inside table cells
+  const renderCellContent = (content: any): any => {
+    if (typeof content === 'string') {
+      if (content.includes('<br>') || content.includes('<br/>') || content.includes('<br />')) {
+        const parts = content.split(/<br\s*\/?>/i);
+        return parts.map((part, index) => (
+          <React.Fragment key={index}>
+            {part}
+            {index < parts.length - 1 && <br />}
+          </React.Fragment>
+        ));
+      }
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content.map((child, idx) => <React.Fragment key={idx}>{renderCellContent(child)}</React.Fragment>);
+    }
+    if (content && typeof content === 'object' && content.props && content.props.children) {
+      return React.cloneElement(content, {
+        ...content.props,
+        children: renderCellContent(content.props.children)
+      });
+    }
+    return content;
+  };
+
   // Custom Markdown components for medical table/list formatting
   const markdownComponents = {
     table: ({ node, ...props }: any) => (
-      <div className="overflow-x-auto my-3 border border-zinc-850 rounded-xl max-w-full shadow-inner bg-zinc-900">
-        <table className="min-w-full divide-y divide-zinc-800 text-left text-xs" {...props} />
+      <div className="relative my-4 border border-zinc-850 rounded-xl bg-zinc-900 shadow-inner overflow-hidden">
+        <div className="overflow-x-auto w-full max-w-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent">
+          <table className="min-w-full divide-y divide-zinc-800 text-left text-xs" {...props} />
+        </div>
       </div>
     ),
     thead: ({ node, ...props }: any) => <thead className="bg-zinc-850" {...props} />,
     tbody: ({ node, ...props }: any) => <tbody className="divide-y divide-zinc-850/50" {...props} />,
-    th: ({ node, ...props }: any) => <th className="px-4 py-2.5 text-[10px] uppercase font-bold text-zinc-300 border-b border-zinc-800" {...props} />,
-    td: ({ node, ...props }: any) => <td className="px-4 py-2 text-zinc-200 border-b border-zinc-800/40 font-medium" {...props} />,
-    ul: ({ node, ...props }: any) => <ul className="list-disc pl-5 my-2 space-y-1 text-zinc-350" {...props} />,
-    ol: ({ node, ...props }: any) => <ol className="list-decimal pl-5 my-2 space-y-1 text-zinc-350" {...props} />,
+    th: ({ node, children, ...props }: any) => (
+      <th className="px-4 py-2.5 text-[10px] uppercase font-bold text-zinc-300 border-b border-zinc-800" {...props}>
+        {renderCellContent(children)}
+      </th>
+    ),
+    td: ({ node, children, ...props }: any) => (
+      <td className="px-4 py-2 text-zinc-200 border-b border-zinc-800/40 font-medium" {...props}>
+        {renderCellContent(children)}
+      </td>
+    ),
+    h3: ({ node, ...props }: any) => (
+      <h3 className="text-xs md:text-sm font-bold text-zinc-200 mt-4 mb-2 first:mt-0 uppercase tracking-wider border-b border-zinc-800/50 pb-1.5" {...props} />
+    ),
+    blockquote: ({ node, ...props }: any) => (
+      <blockquote className="pl-4 py-2 my-3.5 border-l-3 border-teal-500 bg-zinc-950/40 text-zinc-300 italic rounded-r-xl leading-relaxed text-xs md:text-sm" {...props} />
+    ),
+    ul: ({ node, ...props }: any) => <ul className="list-disc pl-5 my-2.5 space-y-1.5 text-zinc-300" {...props} />,
+    ol: ({ node, ...props }: any) => <ol className="list-decimal pl-5 my-2.5 space-y-1.5 text-zinc-300" {...props} />,
     p: ({ node, children, ...props }: any) => {
       let textContent = '';
       React.Children.forEach(children, (child) => {
@@ -278,6 +347,32 @@ export const AiAssistant: React.FC = () => {
             )}
           </div>
 
+          {/* AI Processing Incomplete Card */}
+          {report && (!report.summary || !report.vectorized) && (
+            <div className="glassmorphic-card rounded-2xl p-5 border border-amber-500/30 bg-amber-500/5 space-y-3.5 shadow-sm">
+              <div className="flex items-center gap-2 border-b border-amber-500/20 pb-2.5">
+                <AlertTriangle size={16} className="text-amber-500 animate-pulse" />
+                <span className="text-xs font-bold text-amber-200">AI Processing Incomplete</span>
+              </div>
+              <p className="text-xs text-zinc-300 leading-relaxed font-medium">
+                {!report.vectorized && !report.summary 
+                  ? "AI Summary generation and vectorization failed."
+                  : !report.vectorized 
+                    ? "AI Vectorization (required for chat context) failed."
+                    : "AI Summary generation failed."
+                }
+              </p>
+              <button
+                onClick={handleRetryAI}
+                disabled={retryingAI}
+                className="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:bg-amber-500/50 text-white text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md active:scale-95"
+              >
+                {retryingAI ? <Loader size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+                <span>Retry AI Processing</span>
+              </button>
+            </div>
+          )}
+
           {/* AI Clinical Summary Card */}
           {report && (report.summary || report.vectorized) && (
             <div className="glassmorphic-card rounded-2xl p-5 border border-zinc-800 bg-white space-y-3.5 shadow-sm">
@@ -289,7 +384,7 @@ export const AiAssistant: React.FC = () => {
                 if (!report.summary) {
                   return (
                     <p className="text-xs text-zinc-300 leading-relaxed font-medium">
-                      AI Summary is compiling. Ask any questions in the chat in the meantime!
+                      AI Summary is unavailable. Please click Retry AI Processing above.
                     </p>
                   );
                 }
@@ -314,6 +409,7 @@ export const AiAssistant: React.FC = () => {
               })()}
             </div>
           )}
+
 
           {/* Quick-Action Shortcuts */}
           <div className="glassmorphic-card rounded-2xl p-5 border border-zinc-800 bg-white space-y-3 shadow-sm">
@@ -501,7 +597,7 @@ export const AiAssistant: React.FC = () => {
                     {msg.role === 'user' ? user?.name || 'You' : 'LabLink Assistant'}
                   </span>
                   <div className="text-xs text-zinc-200 leading-relaxed font-semibold markdown-body break-words">
-                    <ReactMarkdown components={markdownComponents}>{msg.content}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{msg.content}</ReactMarkdown>
                   </div>
                 </div>
               </div>
@@ -514,11 +610,18 @@ export const AiAssistant: React.FC = () => {
                   <Bot size={16} />
                 </div>
                 <div className="space-y-1.5 flex-1 min-w-0 p-4 rounded-2xl rounded-tl-xs bg-white border border-zinc-800 shadow-xs">
-                  <span className="text-[9px] uppercase font-extrabold tracking-widest text-teal-600 block">
-                    LabLink Assistant
-                  </span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] uppercase font-extrabold tracking-widest text-teal-600 block">
+                      LabLink Assistant
+                    </span>
+                    <span className="flex items-center gap-1 select-none">
+                      <span className="w-1 h-1 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                      <span className="w-1 h-1 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                      <span className="w-1 h-1 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                    </span>
+                  </div>
                   <div className="text-xs text-zinc-200 leading-relaxed font-semibold markdown-body break-words">
-                    <ReactMarkdown components={markdownComponents}>{streamingContent}</ReactMarkdown>
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{streamingContent}</ReactMarkdown>
                     <span className="inline-block w-1.5 h-3.5 bg-brand-400 ml-0.5 animate-pulse align-middle" />
                   </div>
                 </div>

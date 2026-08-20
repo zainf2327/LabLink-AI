@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   Send,
   Bot,
@@ -21,6 +22,7 @@ import {
 import useAuthStore from '../../store/useAuthStore';
 import { useAiStore } from '../../store/useAiStore';
 import AppLayout from '../../components/layout/AppLayout';
+import { useConfirm } from '../../hooks/useConfirm';
 
 // Suggestion chips when chat is empty
 const SUGGESTIONS = [
@@ -67,6 +69,10 @@ export const GeneralAiAssistant: React.FC = () => {
   const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
   const [actionLoading, setActionLoading] = useState(false);
+  const { confirm } = useConfirm();
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
+    return typeof window !== 'undefined' ? window.innerWidth >= 768 : true;
+  });
 
   // 1. Fetch sessions list on mount
   useEffect(() => {
@@ -139,14 +145,20 @@ export const GeneralAiAssistant: React.FC = () => {
   };
 
   // 6. Delete session
-  const handleDeleteSession = async (e: React.MouseEvent, id: string) => {
+  const handleDeleteSession = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    if (!window.confirm('Are you sure you want to delete this conversation thread?')) return;
-    try {
-      await deleteSession(id);
-    } catch (err) {
-      console.error('Failed to delete session:', err);
-    }
+    confirm({
+      title: 'Delete Conversation',
+      message: 'Are you sure you want to delete this conversation thread?',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          await deleteSession(id);
+        } catch (err) {
+          console.error('Failed to delete session:', err);
+        }
+      },
+    });
   };
 
   // 7. Rename session
@@ -170,19 +182,61 @@ export const GeneralAiAssistant: React.FC = () => {
     setEditingSessionId(null);
   };
 
+  // Helper to safely render <br /> tags inside table cells
+  const renderCellContent = (content: any): any => {
+    if (typeof content === 'string') {
+      if (content.includes('<br>') || content.includes('<br/>') || content.includes('<br />')) {
+        const parts = content.split(/<br\s*\/?>/i);
+        return parts.map((part, index) => (
+          <React.Fragment key={index}>
+            {part}
+            {index < parts.length - 1 && <br />}
+          </React.Fragment>
+        ));
+      }
+      return content;
+    }
+    if (Array.isArray(content)) {
+      return content.map((child, idx) => <React.Fragment key={idx}>{renderCellContent(child)}</React.Fragment>);
+    }
+    if (content && typeof content === 'object' && content.props && content.props.children) {
+      return React.cloneElement(content, {
+        ...content.props,
+        children: renderCellContent(content.props.children)
+      });
+    }
+    return content;
+  };
+
   // Custom Markdown components for medical table/list formatting
   const markdownComponents = {
     table: ({ node, ...props }: any) => (
-      <div className="overflow-x-auto my-3 border border-zinc-800 rounded-xl max-w-full shadow-inner bg-zinc-900">
-        <table className="min-w-full divide-y divide-zinc-800 text-left text-xs" {...props} />
+      <div className="relative my-4 border border-zinc-800 rounded-xl bg-zinc-900 shadow-inner overflow-hidden">
+        <div className="overflow-x-auto w-full max-w-full scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-transparent">
+          <table className="min-w-full divide-y divide-zinc-800 text-left text-xs" {...props} />
+        </div>
       </div>
     ),
     thead: ({ node, ...props }: any) => <thead className="bg-zinc-850" {...props} />,
     tbody: ({ node, ...props }: any) => <tbody className="divide-y divide-zinc-800" {...props} />,
-    th: ({ node, ...props }: any) => <th className="px-4 py-2.5 text-[10px] uppercase font-bold text-zinc-300 border-b border-zinc-800 animate-fade-in" {...props} />,
-    td: ({ node, ...props }: any) => <td className="px-4 py-2 text-zinc-100 border-b border-zinc-850 font-medium" {...props} />,
-    ul: ({ node, ...props }: any) => <ul className="list-disc pl-5 my-2 space-y-1 text-zinc-300" {...props} />,
-    ol: ({ node, ...props }: any) => <ol className="list-decimal pl-5 my-2 space-y-1 text-zinc-300" {...props} />,
+    th: ({ node, children, ...props }: any) => (
+      <th className="px-4 py-2.5 text-[10px] uppercase font-bold text-zinc-300 border-b border-zinc-800 animate-fade-in" {...props}>
+        {renderCellContent(children)}
+      </th>
+    ),
+    td: ({ node, children, ...props }: any) => (
+      <td className="px-4 py-2 text-zinc-100 border-b border-zinc-850 font-medium" {...props}>
+        {renderCellContent(children)}
+      </td>
+    ),
+    h3: ({ node, ...props }: any) => (
+      <h3 className="text-xs md:text-sm font-bold text-zinc-200 mt-4 mb-2 first:mt-0 uppercase tracking-wider border-b border-zinc-800/50 pb-1.5" {...props} />
+    ),
+    blockquote: ({ node, ...props }: any) => (
+      <blockquote className="pl-4 py-2 my-3.5 border-l-3 border-teal-500 bg-zinc-950/40 text-zinc-300 italic rounded-r-xl leading-relaxed text-xs md:text-sm" {...props} />
+    ),
+    ul: ({ node, ...props }: any) => <ul className="list-disc pl-5 my-2.5 space-y-1.5 text-zinc-300" {...props} />,
+    ol: ({ node, ...props }: any) => <ol className="list-decimal pl-5 my-2.5 space-y-1.5 text-zinc-300" {...props} />,
     p: ({ node, children, ...props }: any) => {
       let textContent = '';
       React.Children.forEach(children, (child) => {
@@ -195,7 +249,7 @@ export const GeneralAiAssistant: React.FC = () => {
       textContent = textContent.trim();
 
       const isDisclaimer = textContent.toLowerCase().includes('medical disclaimer: for educational context');
-      
+
       if (isDisclaimer) {
         const cleanText = textContent.replace(/^medical disclaimer:\s*/i, '');
         return (
@@ -213,10 +267,24 @@ export const GeneralAiAssistant: React.FC = () => {
 
   return (
     <AppLayout pageTitle="AI Assistant">
-      <div className="flex h-[calc(100vh-4.5rem)] rounded-2xl border border-zinc-800 bg-zinc-900/50 overflow-hidden shadow-xs">
-        
+      <div className="flex h-[calc(100vh-4.5rem)] rounded-2xl border border-zinc-800 bg-zinc-900/50 overflow-hidden shadow-xs relative">
+
+        {/* Mobile Sidebar Backdrop Overlay */}
+        {isSidebarOpen && (
+          <div
+            onClick={() => setIsSidebarOpen(false)}
+            className="fixed inset-0 bg-zinc-950/60 z-30 md:hidden transition-opacity duration-300"
+          />
+        )}
+
         {/* Left Pane: Sessions Sidebar */}
-        <div className="w-64 sm:w-72 border-r border-zinc-800 bg-white flex flex-col h-full shrink-0 select-none">
+        <div 
+          onMouseLeave={() => setIsSidebarOpen(false)}
+          className={`
+            fixed md:relative inset-y-0 left-0 z-40 w-72 bg-white flex flex-col h-full select-none border-r border-zinc-800 transition-all duration-300 ease-in-out transform shrink-0
+            ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full md:w-0 md:border-r-0 md:translate-x-0 md:overflow-hidden'}
+          `}
+        >
           <div className="p-4 border-b border-zinc-800 flex items-center justify-between shrink-0">
             <h3 className="text-xs font-bold text-zinc-300 uppercase tracking-wider flex items-center gap-1.5">
               <MessageSquare size={13} className="text-brand-500" />
@@ -255,11 +323,10 @@ export const GeneralAiAssistant: React.FC = () => {
                   <div
                     key={s._id}
                     onClick={() => !isEditing && setActiveSessionId(s._id)}
-                    className={`group flex items-center justify-between px-3 py-2.5 rounded-xl border transition-all duration-150 cursor-pointer ${
-                      isActive
+                    className={`group flex items-center justify-between px-3 py-2.5 rounded-xl border transition-all duration-150 cursor-pointer ${isActive
                         ? 'bg-blue-50 border-blue-100 text-blue-700 shadow-xs'
                         : 'bg-transparent border-transparent hover:bg-slate-50 text-slate-500 hover:text-slate-700'
-                    }`}
+                      }`}
                   >
                     <div className="flex-1 min-w-0 pr-2">
                       {isEditing ? (
@@ -338,32 +405,60 @@ export const GeneralAiAssistant: React.FC = () => {
 
         {/* Right Pane: AI Scoped Chat Console */}
         <div className="flex-1 flex flex-col h-full overflow-hidden bg-zinc-950/20">
-          
-          {activeSessionId ? (
-            <>
-              {/* Chat Header */}
-              <div className="border-b border-zinc-800 bg-white/80 p-4 backdrop-blur-md flex items-center justify-between shrink-0">
-                <div className="flex items-center gap-2">
-                  <Activity size={14} className="text-brand-500 animate-pulse animate-duration-[2000ms]" />
-                  <div>
-                    <h2 className="text-sm font-bold text-zinc-100 flex items-center gap-1.5 leading-snug">
-                      {sessionsList.find((s) => s._id === activeSessionId)?.title || 'AI Medical Assistant'}
-                    </h2>
-                    <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider block">
-                      Autonomous Patient Consultant
-                    </span>
-                  </div>
-                </div>
 
-                <span className="text-[9px] uppercase font-extrabold tracking-widest bg-teal-50 text-teal-600 px-2.5 py-0.5 rounded-full border border-teal-100 flex items-center gap-1.5 shadow-xs shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-ping"></span>
-                  Multi-Report AI
+          {/* Unified Chat Header */}
+          <div className="border-b border-zinc-800 bg-white/80 p-4 backdrop-blur-md flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+                onMouseEnter={() => setIsSidebarOpen(true)}
+                className="p-1.5 rounded-lg border border-zinc-850 hover:border-brand-200 bg-zinc-950 hover:bg-brand-50 text-zinc-400 hover:text-brand-600 transition-all cursor-pointer mr-1.5 relative"
+                title="Toggle conversations sidebar"
+              >
+                <span className="relative flex items-center justify-center">
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <rect width="18" height="18" x="3" y="3" rx="2.5" />
+                    <path d="M9 3v18" />
+                  </svg>
+                  {!isSidebarOpen && (
+                    <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-blue-500 rounded-full" />
+                  )}
+                </span>
+              </button>
+              <Activity size={14} className="text-brand-500 animate-pulse animate-duration-[2000ms]" />
+              <div>
+                <h2 className="text-sm font-bold text-zinc-100 flex items-center gap-1.5 leading-snug">
+                  {activeSessionId 
+                    ? (sessionsList.find((s) => s._id === activeSessionId)?.title || 'AI Medical Assistant')
+                    : 'AI Medical Assistant'}
+                </h2>
+                <span className="text-[9px] text-zinc-500 font-bold uppercase tracking-wider block">
+                  Autonomous Patient Consultant
                 </span>
               </div>
+            </div>
 
+            <span className="text-[9px] uppercase font-extrabold tracking-widest bg-teal-50 text-teal-600 px-2.5 py-0.5 rounded-full border border-teal-100 flex items-center gap-1.5 shadow-xs shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-ping"></span>
+              Multi-Report AI
+            </span>
+          </div>
+
+          {activeSessionId ? (
+            <>
               {/* Messages Screen */}
               <div className="flex-1 overflow-y-auto p-4 lg:p-6 space-y-6 scrollbar-thin">
-                
+
                 {/* Onboarding Welcome Message */}
                 <div className="flex gap-3 max-w-2xl bg-white border border-zinc-800 p-5 rounded-2xl shadow-xs">
                   <div className="w-8.5 h-8.5 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center shrink-0 border border-teal-100 shadow-inner">
@@ -410,16 +505,14 @@ export const GeneralAiAssistant: React.FC = () => {
                   return (
                     <div
                       key={msg._id || index}
-                      className={`flex gap-3 max-w-3xl animate-fade-in ${
-                        isUser ? 'ml-auto flex-row-reverse' : ''
-                      }`}
+                      className={`flex gap-3 max-w-3xl animate-fade-in ${isUser ? 'ml-auto flex-row-reverse' : ''
+                        }`}
                     >
                       <div
-                        className={`w-8.5 h-8.5 rounded-full flex items-center justify-center shrink-0 border shadow-xs ${
-                          isUser
+                        className={`w-8.5 h-8.5 rounded-full flex items-center justify-center shrink-0 border shadow-xs ${isUser
                             ? 'bg-zinc-850 text-zinc-200 border-zinc-800'
                             : 'bg-teal-50 text-teal-600 border-teal-100 shadow-inner'
-                        }`}
+                          }`}
                       >
                         {isUser ? <User size={15} /> : <Bot size={17} />}
                       </div>
@@ -428,18 +521,17 @@ export const GeneralAiAssistant: React.FC = () => {
                         <span className="text-[9px] uppercase font-extrabold tracking-widest text-zinc-450 block">
                           {isUser ? user?.name || 'You' : 'LabLink AI'}
                         </span>
-                        
+
                         <div
-                          className={`p-4 rounded-2xl border text-left text-xs md:text-sm font-medium leading-relaxed shadow-xs ${
-                            isUser
+                          className={`p-4 rounded-2xl border text-left text-xs md:text-sm font-medium leading-relaxed shadow-xs ${isUser
                               ? 'bg-blue-50 border-blue-100 text-blue-900 rounded-tr-none'
                               : 'bg-white border-zinc-800 text-zinc-100 rounded-tl-none'
-                          }`}
+                            }`}
                         >
                           {isUser ? (
                             <p className="whitespace-pre-line">{msg.content}</p>
                           ) : (
-                            <ReactMarkdown components={markdownComponents}>
+                            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                               {msg.content}
                             </ReactMarkdown>
                           )}
@@ -493,11 +585,18 @@ export const GeneralAiAssistant: React.FC = () => {
                     </div>
 
                     <div className="space-y-1.5 flex-1 min-w-0">
-                      <span className="text-[9px] uppercase font-extrabold tracking-widest text-zinc-450 block">
-                        LabLink AI
-                      </span>
+                      <div className="flex items-center justify-between">
+                        <span className="text-[9px] uppercase font-extrabold tracking-widest text-zinc-450 block">
+                          LabLink AI
+                        </span>
+                        <span className="flex items-center gap-1 select-none">
+                          <span className="w-1 h-1 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                          <span className="w-1 h-1 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                          <span className="w-1 h-1 bg-teal-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
+                        </span>
+                      </div>
                       <div className="p-4 rounded-2xl border bg-white border-zinc-800 text-zinc-100 rounded-tl-none text-left text-xs md:text-sm font-medium leading-relaxed shadow-xs">
-                        <ReactMarkdown components={markdownComponents}>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                           {streamingContent}
                         </ReactMarkdown>
 
@@ -536,6 +635,25 @@ export const GeneralAiAssistant: React.FC = () => {
                             </div>
                           </div>
                         )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Generating Indicator (Dot bounce before tokens start) */}
+                {isStreaming && !streamingContent && (
+                  <div className="flex gap-3 max-w-3xl animate-fade-in">
+                    <div className="w-8.5 h-8.5 rounded-full bg-teal-50 text-teal-600 flex items-center justify-center shrink-0 border border-teal-100 shadow-inner">
+                      <Bot size={17} />
+                    </div>
+                    <div className="space-y-1.5 p-4 rounded-2xl rounded-tl-none bg-white border border-zinc-800 shadow-xs">
+                      <span className="text-[9px] uppercase font-extrabold tracking-widest text-zinc-450 block">
+                        LabLink AI
+                      </span>
+                      <div className="flex items-center gap-1.5 py-1.5 px-0.5">
+                        <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce" style={{ animationDelay: '0ms' }} />
+                        <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }} />
+                        <span className="w-1.5 h-1.5 bg-teal-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }} />
                       </div>
                     </div>
                   </div>
@@ -602,7 +720,7 @@ export const GeneralAiAssistant: React.FC = () => {
                 LabLink AI Chatbot
               </h3>
               <p className="text-xs font-semibold text-zinc-400 leading-relaxed max-w-sm">
-                Unlock full medical insights. Synchronize and query trends across all your uploaded laboratory diagnostics. 
+                Unlock full medical insights. Synchronize and query trends across all your uploaded laboratory diagnostics.
               </p>
               <button
                 onClick={handleNewChat}

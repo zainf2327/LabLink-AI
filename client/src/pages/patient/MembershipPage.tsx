@@ -119,6 +119,12 @@ const MembershipPageContent: React.FC = () => {
     setPaymentError(null);
     setCardName('');
     setSelectedPlanForCheckout(plan);
+    setClientSecret(null);
+    setStripeIntentId(null);
+    setWalletAmountUsed(0);
+    setStripeAmount(0);
+    setProratedAmount(0);
+    setIsPaymentModalOpen(true);
     setSubmitting(true);
 
     try {
@@ -138,14 +144,15 @@ const MembershipPageContent: React.FC = () => {
             toast.success(confirmRes.message || 'Subscribed successfully!');
             await fetchData();
           }
+          setIsPaymentModalOpen(false);
           setSubmitting(false);
         } else {
-          setIsPaymentModalOpen(true);
           setSubmitting(false);
         }
       }
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to initiate purchase intent.');
+      setIsPaymentModalOpen(false);
       setSubmitting(false);
     }
   };
@@ -629,302 +636,303 @@ const MembershipPageContent: React.FC = () => {
             })}
           </div>
         </div>
+        </div>
 
-        {/* 5. Family Member Add/Edit Modal */}
-        {isModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fadeIn">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-md overflow-hidden shadow-xl">
-              <div className="p-6 border-b border-zinc-800 flex justify-between items-center bg-zinc-950/40">
-                <h3 className="text-sm font-bold text-zinc-100">
-                  {editingMember ? 'Edit Family Member' : 'Add Family Member'}
-                </h3>
-                <button
-                  onClick={() => setIsModalOpen(false)}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-all cursor-pointer"
-                >
-                  <X size={15} />
-                </button>
+      </div>
+
+      {/* 5. Family Member Add/Edit Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl w-full max-w-md overflow-hidden shadow-xl">
+            <div className="p-6 border-b border-zinc-800 flex justify-between items-center bg-zinc-950/40">
+              <h3 className="text-sm font-bold text-zinc-100">
+                {editingMember ? 'Edit Family Member' : 'Add Family Member'}
+              </h3>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-all cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <form onSubmit={handleModalSubmit} className="p-6 space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Full Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Jane Doe"
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-550 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
+                />
               </div>
 
-              <form onSubmit={handleModalSubmit} className="p-6 space-y-4">
+              <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Full Name</label>
+                  <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Date of Birth</label>
                   <input
-                    type="text"
+                    type="date"
                     required
-                    placeholder="e.g. Jane Doe"
-                    value={formName}
-                    onChange={(e) => setFormName(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
+                    value={formDOB}
+                    onChange={(e) => setFormDOB(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Date of Birth</label>
-                    <input
-                      type="date"
-                      required
-                      value={formDOB}
-                      onChange={(e) => setFormDOB(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Relationship</label>
-                    <select
-                      value={formRelationship}
-                      onChange={(e) => setFormRelationship(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
-                    >
-                      <option value="spouse">Spouse</option>
-                      <option value="child">Child</option>
-                      <option value="parent">Parent</option>
-                      <option value="sibling">Sibling</option>
-                      <option value="other">Other</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide block">Gender</label>
-                  <div className="flex gap-4">
-                    {['male', 'female', 'other'].map((genderOption) => (
-                      <label key={genderOption} className="flex items-center gap-2 cursor-pointer text-xs text-zinc-300">
-                        <input
-                          type="radio"
-                          name="gender"
-                          value={genderOption}
-                          checked={formGender === genderOption}
-                          onChange={() => setFormGender(genderOption as any)}
-                          className="accent-emerald-500"
-                        />
-                        <span className="capitalize">{genderOption}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-zinc-800 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsModalOpen(false)}
-                    className="px-4 py-2 rounded-xl border border-zinc-800 text-zinc-400 hover:bg-zinc-800 text-xs font-semibold transition-all cursor-pointer"
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Relationship</label>
+                  <select
+                    value={formRelationship}
+                    onChange={(e) => setFormRelationship(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
-                  >
-                    {submitting ? 'Saving...' : 'Save Member'}
-                  </button>
+                    <option value="spouse">Spouse</option>
+                    <option value="child">Child</option>
+                    <option value="parent">Parent</option>
+                    <option value="sibling">Sibling</option>
+                    <option value="other">Other</option>
+                  </select>
                 </div>
-              </form>
-            </div>
-          </div>
-        )}
+              </div>
 
-        {/* 6. Stripe Payment Modal */}
-        {isPaymentModalOpen && selectedPlanForCheckout && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fadeIn">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
-              <div className="p-6 border-b border-zinc-850 flex justify-between items-center bg-zinc-950/40">
-                <h3 className="text-sm font-extrabold text-zinc-150 flex items-center gap-2">
-                  <CreditCard className="text-emerald-400 animate-pulse" size={16} />
-                  <span>Secure Subscription Checkout</span>
-                </h3>
+              <div className="space-y-2">
+                <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide block">Gender</label>
+                <div className="flex gap-4">
+                  {['male', 'female', 'other'].map((genderOption) => (
+                    <label key={genderOption} className="flex items-center gap-2 cursor-pointer text-xs text-zinc-300">
+                      <input
+                        type="radio"
+                        name="gender"
+                        value={genderOption}
+                        checked={formGender === genderOption}
+                        onChange={() => setFormGender(genderOption as any)}
+                        className="accent-emerald-500"
+                      />
+                      <span className="capitalize">{genderOption}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-zinc-800 flex justify-end gap-3">
                 <button
-                  onClick={() => setIsPaymentModalOpen(false)}
-                  className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-all cursor-pointer"
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-zinc-800 text-zinc-400 hover:bg-zinc-800 text-xs font-semibold transition-all cursor-pointer"
                 >
-                  <X size={15} />
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? 'Saving...' : 'Save Member'}
                 </button>
               </div>
+            </form>
+          </div>
+        </div>
+      )}
 
-              <form onSubmit={handlePaymentSubmit} className="p-6 space-y-6">
-                {paymentError && (
-                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-red-400 text-xs flex items-start gap-2">
-                    <AlertCircle className="shrink-0 mt-0.5" size={14} />
-                    <span>{paymentError}</span>
-                  </div>
-                )}
+      {/* 6. Stripe Payment Modal */}
+      {isPaymentModalOpen && selectedPlanForCheckout && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl">
+            <div className="p-6 border-b border-zinc-850 flex justify-between items-center bg-zinc-950/40">
+              <h3 className="text-sm font-extrabold text-zinc-150 flex items-center gap-2">
+                <CreditCard className="text-emerald-400 animate-pulse" size={16} />
+                <span>Secure Subscription Checkout</span>
+              </h3>
+              <button
+                onClick={() => setIsPaymentModalOpen(false)}
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-all cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
 
-                {/* Invoice Breakdown */}
-                <div className="bg-zinc-950/40 border border-zinc-800/80 rounded-2xl p-4 space-y-2.5">
-                  <div className="flex justify-between text-xs text-zinc-500">
-                    <span>Plan Price</span>
-                    <span className="text-zinc-300 font-bold">${selectedPlanForCheckout.price.toFixed(2)}</span>
-                  </div>
-                  {proratedAmount > 0 && (
-                    <div className="flex justify-between text-xs text-zinc-500">
-                      <span>Prorated Upgrade Credit</span>
-                      <span className="text-emerald-400 font-bold">-${proratedAmount.toFixed(2)}</span>
-                    </div>
-                  )}
-                  {walletAmountUsed > 0 && (
-                    <div className="flex justify-between text-xs text-zinc-500">
-                      <span>Wallet Applied</span>
-                      <span className="text-emerald-400 font-bold">-${walletAmountUsed.toFixed(2)}</span>
-                    </div>
-                  )}
-                  <div className="border-t border-zinc-850 pt-2.5 flex justify-between text-xs font-bold text-zinc-200">
-                    <span>Total Charged</span>
-                    <span className="text-emerald-400 text-sm font-extrabold">${stripeAmount.toFixed(2)}</span>
-                  </div>
+            <form onSubmit={handlePaymentSubmit} className="p-6 space-y-6">
+              {paymentError && (
+                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/25 text-red-400 text-xs flex items-start gap-2">
+                  <AlertCircle className="shrink-0 mt-0.5" size={14} />
+                  <span>{paymentError}</span>
                 </div>
+              )}
 
-                <div className="space-y-4">
-                  {/* Cardholder Name */}
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Cardholder Name</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Jane Doe"
-                      value={cardName}
-                      onChange={(e) => setCardName(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
-                    />
+              {!clientSecret ? (
+                <div className="flex flex-col items-center justify-center py-12 gap-3">
+                  <Loader className="animate-spin text-emerald-400" size={28} />
+                  <span className="text-zinc-400 text-xs font-semibold uppercase tracking-wider">Preparing Secure Checkout...</span>
+                </div>
+              ) : (
+                <>
+                  {/* Invoice Breakdown */}
+                  <div className="bg-zinc-950/40 border border-zinc-800/80 rounded-2xl p-4 space-y-2.5">
+                    <div className="flex justify-between text-xs text-zinc-500">
+                      <span>Plan Price</span>
+                      <span className="text-zinc-300 font-bold">${selectedPlanForCheckout.price.toFixed(2)}</span>
+                    </div>
+                    {proratedAmount > 0 && (
+                      <div className="flex justify-between text-xs text-zinc-500">
+                        <span>Prorated Upgrade Credit</span>
+                        <span className="text-emerald-400 font-bold">-${proratedAmount.toFixed(2)}</span>
+                      </div>
+                    )}
+                    {walletAmountUsed > 0 && (
+                      <div className="flex justify-between text-xs text-zinc-500">
+                        <span>Wallet Applied</span>
+                        <span className="text-emerald-400 font-bold">-${walletAmountUsed.toFixed(2)}</span>
+                      </div>
+                    )}
+                    <div className="border-t border-zinc-850 pt-2.5 flex justify-between text-xs font-bold text-zinc-200">
+                      <span>Total Charged</span>
+                      <span className="text-emerald-400 text-sm font-extrabold">${stripeAmount.toFixed(2)}</span>
+                    </div>
                   </div>
 
-                  {/* Card Details */}
-                  <div className="space-y-1.5">
-                    <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Card details</label>
-                    <div className="w-full px-3.5 py-3.5 rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-200 text-xs">
-                      <CardElement
-                        options={{
-                          style: {
-                            base: {
-                              color: '#0f172a',
-                              fontFamily: 'Inter, sans-serif',
-                              fontSmoothing: 'antialiased',
-                              fontSize: '13px',
-                              '::placeholder': {
-                                color: '#94a3b8',
-                              },
-                            },
-                            invalid: {
-                              color: '#ef4444',
-                              iconColor: '#ef4444',
-                            },
-                          },
-                        }}
+                  <div className="space-y-4">
+                    {/* Cardholder Name */}
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Cardholder Name</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="e.g. Jane Doe"
+                        value={cardName}
+                        onChange={(e) => setCardName(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-650 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
                       />
                     </div>
+
+                    {/* Card Details */}
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Card details</label>
+                      <div className="w-full px-3.5 py-3.5 rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-200 text-xs">
+                        <CardElement
+                          options={{
+                            style: {
+                              base: {
+                                color: '#0f172a',
+                                fontFamily: 'Inter, sans-serif',
+                                fontSmoothing: 'antialiased',
+                                fontSize: '13px',
+                                '::placeholder': {
+                                  color: '#94a3b8',
+                                },
+                              },
+                              invalid: {
+                                color: '#ef4444',
+                                iconColor: '#ef4444',
+                              },
+                            },
+                          }}
+                        />
+                      </div>
+                    </div>
                   </div>
-                </div>
 
-                <div className="pt-4 border-t border-zinc-850 flex justify-end gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setIsPaymentModalOpen(false)}
-                    className="px-4 py-2.5 rounded-xl border border-zinc-850 text-zinc-400 hover:bg-zinc-800 text-xs font-semibold transition-all cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submitting || !stripe}
-                    className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition-all shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader className="animate-spin" size={13} />
-                        <span>Processing...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Confirm and Sub</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
+                  <div className="pt-4 border-t border-zinc-850 flex justify-end gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setIsPaymentModalOpen(false)}
+                      className="px-4 py-2.5 rounded-xl border border-zinc-850 text-zinc-400 hover:bg-zinc-800 text-xs font-semibold transition-all cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting || !stripe}
+                      className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:bg-emerald-500/50 text-white text-xs font-bold transition-all shadow-md shadow-emerald-500/10 cursor-pointer flex items-center gap-1.5 active:scale-98"
+                    >
+                      {submitting && <Loader className="animate-spin" size={13} />}
+                      <span>Pay ${stripeAmount.toFixed(2)}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </form>
           </div>
-        )}
-
-        {/* 7. Family Selection Lock Modal */}
-        {isFamilySelectModalOpen && activePlanDetails && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-fadeIn">
-            <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
-              <div className="p-6 border-b border-zinc-850 bg-zinc-950/40">
-                <h3 className="text-base font-extrabold text-zinc-100 flex items-center gap-2">
-                  <Users className="text-amber-400" size={20} />
-                  <span>Choose Active Family Profiles</span>
-                </h3>
-                <p className="text-[10px] text-zinc-500 mt-1">
-                  Your new plan '{activePlanDetails.name}' supports up to <strong>{maxFamilyAllowed}</strong> active profiles. Please select which profiles remain active. Other profiles will be locked.
-                </p>
-              </div>
-
-              <div className="p-6 space-y-6">
-                <div className="max-h-60 overflow-y-auto space-y-3 pr-1">
-                  {familyMembers.map((member) => {
-                    const isChecked = selectedFamilyIds.includes(member._id);
-                    return (
-                      <label
-                        key={member._id}
-                        onClick={() => handleFamilySelectionCheckbox(member._id)}
-                        className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${
-                          isChecked
-                            ? 'border-emerald-500/50 bg-emerald-500/5 text-emerald-400'
-                            : 'border-zinc-850 bg-zinc-950/40 text-zinc-400 hover:border-zinc-800'
-                        }`}
-                      >
-                        <div className="flex items-center gap-3">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => {}} // handled by click of label container
-                            className="accent-emerald-500"
-                          />
-                          <div>
-                            <span className="text-xs font-bold text-zinc-200 block">{member.name}</span>
-                            <span className="text-[9px] uppercase tracking-wider text-zinc-500 font-semibold">{member.relationship}</span>
-                          </div>
-                        </div>
-                        <span className="text-[10px]">
-                          {isChecked ? 'Active' : 'Will Lock'}
-                        </span>
-                      </label>
-                    );
-                  })}
-                </div>
-
-                <div className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-850 text-center text-xs text-zinc-400">
-                  Selected <strong className="text-emerald-400">{selectedFamilyIds.length}</strong> of{' '}
-                  <strong className="text-zinc-200">{maxFamilyAllowed}</strong> slots
-                </div>
-
-                <div className="pt-4 border-t border-zinc-850 flex justify-end gap-3">
-                  <button
-                    onClick={submitFamilySelection}
-                    disabled={submitting}
-                    className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5"
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader className="animate-spin" size={14} />
-                        <span>Applying Activation Selection...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Confirm Selections</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-
         </div>
-      </div>
+      )}
+
+      {/* 7. Family Selection Lock Modal */}
+      {isFamilySelectModalOpen && activePlanDetails && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fadeIn">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl">
+            <div className="p-6 border-b border-zinc-850 bg-zinc-950/40">
+              <h3 className="text-base font-extrabold text-zinc-150 flex items-center gap-2">
+                <Users className="text-amber-400" size={20} />
+                <span>Choose Active Family Profiles</span>
+              </h3>
+              <p className="text-[10px] text-zinc-500 mt-1">
+                Your new plan '{activePlanDetails.name}' supports up to <strong>{maxFamilyAllowed}</strong> active profiles. Please select which profiles remain active. Other profiles will be locked.
+              </p>
+            </div>
+
+            <div className="p-6 space-y-6">
+              <div className="max-h-60 overflow-y-auto space-y-3 pr-1">
+                {familyMembers.map((member) => {
+                  const isChecked = selectedFamilyIds.includes(member._id);
+                  return (
+                    <label
+                      key={member._id}
+                      onClick={() => handleFamilySelectionCheckbox(member._id)}
+                      className={`flex items-center justify-between p-4 rounded-xl border cursor-pointer transition-all ${
+                        isChecked
+                          ? 'border-emerald-500/50 bg-emerald-500/5 text-emerald-400'
+                          : 'border-zinc-850 bg-zinc-950/40 text-zinc-400 hover:border-zinc-800'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => {}} // handled by click of label container
+                          className="accent-emerald-500"
+                        />
+                        <div>
+                          <span className="text-xs font-bold text-zinc-200 block">{member.name}</span>
+                          <span className="text-[9px] uppercase tracking-wider text-zinc-500 font-semibold">{member.relationship}</span>
+                        </div>
+                      </div>
+                      <span className="text-[10px]">
+                        {isChecked ? 'Active' : 'Will Lock'}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="p-3 bg-zinc-950/60 rounded-xl border border-zinc-850 text-center text-xs text-zinc-400">
+                Selected <strong className="text-emerald-400">{selectedFamilyIds.length}</strong> of{' '}
+                <strong className="text-zinc-200">{maxFamilyAllowed}</strong> slots
+              </div>
+
+              <div className="pt-4 border-t border-zinc-850 flex justify-end gap-3">
+                <button
+                  onClick={submitFamilySelection}
+                  disabled={submitting}
+                  className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-extrabold transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader className="animate-spin" size={14} />
+                      <span>Applying Activation Selection...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Confirm Selections</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </AppLayout>
   );
 };

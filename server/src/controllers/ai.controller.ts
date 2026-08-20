@@ -344,27 +344,6 @@ export const chatWithGeneralAssistant = asyncHandler(async (req: Request, res: R
     reportsCatalog
   );
 
-  let citations: any[] = [];
-  if (result.referencedReportIds && result.referencedReportIds.length > 0) {
-    try {
-      const reports = await Report.find({ _id: { $in: result.referencedReportIds } })
-        .populate('bookingId', 'tests')
-        .select('_id bookingId createdAt');
-
-      citations = reports.map((r: any) => {
-        const booking = r.bookingId as any;
-        const testNames = booking?.tests ? booking.tests.map((t: any) => t.name) : [];
-        return {
-          _id: r._id,
-          testNames,
-          createdAt: r.createdAt,
-        };
-      });
-    } catch (citErr) {
-      logger.error('Error loading report details for citations:', citErr);
-    }
-  }
-
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
@@ -389,15 +368,39 @@ export const chatWithGeneralAssistant = asyncHandler(async (req: Request, res: R
   }
 
   let fullAssistantResponse = '';
-  try {
-    for await (const chunk of result.stream) {
-      const token = chunk.content || '';
-      fullAssistantResponse += token;
-      res.write(`data: ${JSON.stringify({ token })}\n\n`);
-    }
+  let referencedReportIds: string[] = [];
 
-    if (citations.length > 0) {
-      res.write(`data: ${JSON.stringify({ referencedReports: citations })}\n\n`);
+  try {
+    for await (const chunk of result.generator) {
+      if (chunk.type === 'token') {
+        const token = chunk.content || '';
+        fullAssistantResponse += token;
+        res.write(`data: ${JSON.stringify({ token })}\n\n`);
+      } else if (chunk.type === 'citations') {
+        let citations: any[] = [];
+        try {
+          const reports = await Report.find({ _id: { $in: chunk.data } })
+            .populate('bookingId', 'tests')
+            .select('_id bookingId createdAt');
+
+          citations = reports.map((r: any) => {
+            const booking = r.bookingId as any;
+            const testNames = booking?.tests ? booking.tests.map((t: any) => t.name) : [];
+            return {
+              _id: r._id,
+              testNames,
+              createdAt: r.createdAt,
+            };
+          });
+        } catch (citErr) {
+          logger.error('Error loading report details for citations:', citErr);
+        }
+
+        if (citations.length > 0) {
+          res.write(`data: ${JSON.stringify({ referencedReports: citations })}\n\n`);
+        }
+        referencedReportIds = chunk.data;
+      }
     }
 
     const disclaimer = `\n\n---\n${MEDICAL_DISCLAIMER}`;
@@ -409,7 +412,7 @@ export const chatWithGeneralAssistant = asyncHandler(async (req: Request, res: R
       sessionId,
       role: 'assistant',
       content: fullAssistantResponse,
-      referencedReports: result.referencedReportIds,
+      referencedReports: referencedReportIds,
     });
 
     const sessionMsgCount = await ChatMessage.countDocuments({ sessionId });

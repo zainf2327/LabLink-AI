@@ -38,7 +38,10 @@ import {
   Bot,
   Copy,
   Check,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
+
 
 export const PatientDashboard: React.FC = () => {
   const { user } = useAuthStore();
@@ -63,6 +66,9 @@ export const PatientDashboard: React.FC = () => {
   const [activeReservation, setActiveReservation] = useState<Reservation | null>(null);
   const [reservationTimeLeft, setReservationTimeLeft] = useState<number>(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [loadedDetails, setLoadedDetails] = useState<Record<string, boolean>>({});
+  const [retryingReportId, setRetryingReportId] = useState<string | null>(null);
+
 
   const handleCopy = (id: string, textToCopy: string) => {
     navigator.clipboard.writeText(textToCopy);
@@ -372,21 +378,43 @@ export const PatientDashboard: React.FC = () => {
     setExpandedReportId(reportId);
 
     const reportObj = reports.find((r) => r._id === reportId);
-    if (reportObj && !reportObj.summary) {
+    if (reportObj && !loadedDetails[reportId]) {
       try {
         const res = await reportService.getReportById(reportId);
         if (res.success && res.data?.report) {
           setReports((prev) =>
             prev.map((r) =>
-              r._id === reportId ? { ...r, summary: res.data.report.summary } : r
+              r._id === reportId ? res.data.report : r
             )
           );
+          setLoadedDetails((prev) => ({ ...prev, [reportId]: true }));
         }
       } catch (err) {
         console.error('Failed to load report summary:', err);
       }
     }
   };
+
+  const handleRetryAI = async (reportId: string) => {
+    setRetryingReportId(reportId);
+    try {
+      const res = await reportService.retryReportAI(reportId);
+      if (res.success && res.data?.report) {
+        toast.success(res.message || 'AI processing completed successfully.');
+        setReports((prev) =>
+          prev.map((r) =>
+            r._id === reportId ? res.data.report : r
+          )
+        );
+      }
+    } catch (err: any) {
+      console.error('Retry AI failed:', err);
+      toast.error(err.response?.data?.message || 'Failed to retry AI processing.');
+    } finally {
+      setRetryingReportId(null);
+    }
+  };
+
 
   const handleDownloadReport = async (report: Report) => {
     setDownloadingReportId(report._id);
@@ -1156,7 +1184,7 @@ export const PatientDashboard: React.FC = () => {
 
                             {isExpanded && (
                               <div className="mt-4 animate-fade-in">
-                                {!report.summary && !report.vectorized ? (
+                                {!loadedDetails[report._id] ? (
                                   <div className="glassmorphic-card rounded-2xl p-5 border border-slate-200/60 animate-pulse space-y-3">
                                     <div className="flex items-center gap-2">
                                       <div className="w-4.5 h-4.5 rounded-full bg-brand-100 flex items-center justify-center animate-ping"></div>
@@ -1188,7 +1216,7 @@ export const PatientDashboard: React.FC = () => {
                                         if (!report.summary) {
                                           return (
                                             <p className="text-slate-600 text-xs leading-relaxed font-medium whitespace-pre-line px-1">
-                                              Summary generation is in progress. Please check back shortly.
+                                              Summary generation was not completed. Click Retry below to regenerate.
                                             </p>
                                           );
                                         }
@@ -1203,7 +1231,7 @@ export const PatientDashboard: React.FC = () => {
                                               {cleanSummary}
                                             </p>
                                             {disclaimer && (
-                                              <div className="p-3 rounded-xl bg-zinc-950/40 border border-slate-200/80 text-[10px] text-slate-500 font-semibold leading-relaxed flex items-start gap-2 shadow-inner">
+                                              <div className="p-3 rounded-xl bg-zinc-955/40 border border-slate-200/80 text-[10px] text-slate-500 font-semibold leading-relaxed flex items-start gap-2 shadow-inner">
                                                 <span className="text-brand-600 shrink-0 font-bold uppercase tracking-widest bg-brand-50 border border-brand-100 px-1.5 py-0.5 rounded text-[8px] leading-none">Notice</span>
                                                 <span className="flex-1 leading-snug text-slate-500">{disclaimer.replace(/^medical disclaimer:\s*/i, '')}</span>
                                               </div>
@@ -1212,18 +1240,48 @@ export const PatientDashboard: React.FC = () => {
                                         );
                                       })()}
 
+                                      {(!report.summary || !report.vectorized) && (
+                                        <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-250/30 text-[11px] text-amber-800 font-semibold leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-inner">
+                                          <div className="flex items-center gap-2">
+                                            <AlertTriangle size={15} className="text-amber-500 shrink-0" />
+                                            <span>
+                                              {!report.vectorized && !report.summary 
+                                                ? "AI Summary & vectorization failed."
+                                                : !report.vectorized 
+                                                  ? "AI Vectorization (required for AI Chat) failed."
+                                                  : "AI Summary generation failed."
+                                              }
+                                            </span>
+                                          </div>
+                                          <button
+                                            onClick={() => handleRetryAI(report._id)}
+                                            disabled={retryingReportId === report._id}
+                                            className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:bg-amber-400 text-white font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer shrink-0 shadow-sm active:scale-95"
+                                          >
+                                            {retryingReportId === report._id ? (
+                                              <Loader size={12} className="animate-spin" />
+                                            ) : (
+                                              <RefreshCw size={12} />
+                                            )}
+                                            <span>Retry</span>
+                                          </button>
+                                        </div>
+                                      )}
+
                                       <div className="pt-2 border-t border-slate-100/60 flex items-center justify-between">
                                         <span className="text-[10px] text-slate-400 font-semibold flex items-center gap-1">
                                           <Activity size={10} className="text-brand-400" />
-                                          Interactive report analysis ready
+                                          {report.vectorized ? 'Interactive report analysis ready' : 'Interactive report analysis unavailable'}
                                         </span>
-                                        <Link
-                                          to={`/patient/reports/${report._id}/ai-assistant`}
-                                          className="px-4 py-2 rounded-xl bg-gradient-to-r from-brand-500 to-brand-600 hover:from-brand-600 hover:to-brand-700 text-white text-xs font-bold transition-all shadow-md shadow-brand-500/10 hover:scale-[1.02] flex items-center gap-1.5 cursor-pointer hover:shadow-lg hover:shadow-brand-500/15"
-                                        >
-                                          <span>Consult AI Assistant</span>
-                                          <Sparkles size={12} className="text-white/80" />
-                                        </Link>
+                                        {report.vectorized && (
+                                          <Link
+                                            to={`/patient/reports/${report._id}/ai-assistant`}
+                                            className="px-4 py-2 rounded-xl bg-gradient-to-r from-brand-500 to-brand-600 hover:from-brand-600 hover:to-brand-700 text-white text-xs font-bold transition-all shadow-md shadow-brand-500/10 hover:scale-[1.02] flex items-center gap-1.5 cursor-pointer hover:shadow-lg hover:shadow-brand-500/15"
+                                          >
+                                            <span>Consult AI Assistant</span>
+                                            <Sparkles size={12} className="text-white/80" />
+                                          </Link>
+                                        )}
                                       </div>
                                     </div>
 

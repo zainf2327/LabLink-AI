@@ -166,6 +166,48 @@ vi.mock('@langchain/groq', () => {
   };
 });
 
+// 7. Direct Groq SDK Client
+vi.mock('groq-sdk', () => {
+  return {
+    default: class {
+      chat = {
+        completions: {
+          create: vi.fn().mockImplementation(async (options: any) => {
+            if (options.stream) {
+              return {
+                [Symbol.asyncIterator]: async function* () {
+                  yield { choices: [{ delta: { content: 'Mocked ' } }] };
+                  yield { choices: [{ delta: { content: 'AI ' } }] };
+                  yield { choices: [{ delta: { content: 'response' } }] };
+                }
+              };
+            }
+            return {
+              choices: [
+                {
+                  message: {
+                    content: 'Mocked AI response containing diagnostic analysis. This is not medical advice.',
+                    tool_calls: null,
+                  }
+                }
+              ]
+            };
+          })
+        }
+      };
+      models = {
+        list: vi.fn().mockResolvedValue({
+          data: [
+            { id: 'openai/gpt-oss-120b', owned_by: 'OpenAI' },
+            { id: 'openai/gpt-oss-20b', owned_by: 'OpenAI' }
+          ]
+        })
+      };
+    }
+  };
+});
+
+
 // --- MongoDB Memory Server Lifecycle ---
 
 beforeAll(async () => {

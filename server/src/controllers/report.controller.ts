@@ -366,3 +366,94 @@ export const downloadReportFile = asyncHandler(async (req: Request, res: Respons
   (fileData.stream as any).pipe(res);
 });
 
+export const retryReportAI = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const report = await Report.findById(req.params.id);
+  if (!report) {
+    res.status(404).json({ success: false, message: 'Report not found' });
+    return;
+  }
+
+  // Access Control: Patient can only view/modify their own reports, staff and admin can access any report
+  const patientIdStr = (report.patientId._id || report.patientId).toString();
+  if (req.user.role === 'patient' && patientIdStr !== req.user.id) {
+    res.status(403).json({ success: false, message: "Forbidden: Access to another patient's report is denied" });
+    return;
+  }
+
+  const force = req.query.force === 'true';
+  let vectorSuccess = report.vectorized;
+  let summarySuccess = !!report.summary;
+  let vectorErrorMsg = '';
+  let summaryErrorMsg = '';
+
+  // 1. Retry vectorization if not vectorized or forced
+  if (!report.vectorized || force) {
+    try {
+      await aiAssistantService.upsertReportVectors(
+        report.patientId.toString(),
+        report._id.toString(),
+        report.textContent || ''
+      );
+      report.vectorized = true;
+      vectorSuccess = true;
+      await report.save();
+    } catch (err: any) {
+      logger.error('Pinecone vector retry failed:', err);
+      vectorErrorMsg = err.message || String(err);
+      vectorSuccess = false;
+    }
+  }
+
+  // 2. Retry summary if not generated or forced
+  if (!report.summary || force) {
+    try {
+      const summary = await aiAssistantService.generateSummary(report.textContent || '');
+      report.summary = summary;
+      report.summaryGeneratedAt = new Date();
+      summarySuccess = true;
+      await report.save();
+    } catch (err: any) {
+      logger.error('AI summary retry failed:', err);
+      summaryErrorMsg = err.message || String(err);
+      summarySuccess = false;
+    }
+  }
+
+  // Log Audit
+  await logAudit({
+    actorId: req.user.id,
+    actorRole: req.user.role,
+    action: 'RETRY_REPORT_AI',
+    targetModel: 'Report',
+    targetId: report.id,
+    metadata: { 
+      bookingId: report.bookingId, 
+      vectorSuccess, 
+      summarySuccess,
+      vectorError: vectorErrorMsg,
+      summaryError: summaryErrorMsg
+    },
+  });
+
+  if (!vectorSuccess || !summarySuccess) {
+    res.status(500).json({
+      success: false,
+      message: `AI retry partially failed. Vectorized: ${vectorSuccess ? 'Yes' : 'No'}. Summary: ${summarySuccess ? 'Yes' : 'No'}.`,
+      data: { report }
+    });
+    return;
+  }
+
+  res.status(200).json({
+    success: true,
+    message: 'AI processing completed successfully',
+    data: { report },
+  });
+});
+
+

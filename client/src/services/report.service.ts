@@ -63,6 +63,12 @@ export const reportService = {
     return response.data;
   },
 
+  async retryReportAI(id: string, force = false): Promise<{ success: boolean; data: { report: Report }; message: string }> {
+    const response = await api.post(`/reports/${id}/retry-ai${force ? '?force=true' : ''}`);
+    return response.data;
+  },
+
+
   async getReportBlob(
     id: string,
     mode: 'view' | 'download',
