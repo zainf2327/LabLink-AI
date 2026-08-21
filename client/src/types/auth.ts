@@ -9,6 +9,7 @@ export interface User {
   googleEmail?: string;
   isVerified?: boolean;
   hasPassword?: boolean;
+  assignedRegions?: string[];
 }
 
 export interface AuthResponse {

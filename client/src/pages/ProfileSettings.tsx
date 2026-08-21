@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import useAuthStore from '../store/useAuthStore';
 import AppLayout from '../components/layout/AppLayout';
-import { User, Lock, Calendar, ChevronsUpDown, Search } from 'lucide-react';
+import { User, Lock, Calendar, ChevronsUpDown, Search, MapPin } from 'lucide-react';
 import { authService } from '../services/auth.service';
 import { api } from '../services/api';
 import { AlertBanner } from '../components/AlertBanner';
 import { useToast } from '../components/Toast';
+import { regionService } from '../services/region.service';
+import type { Region } from '../services/region.service';
 
 export const ProfileSettings: React.FC = () => {
   const { user } = useAuthStore();
@@ -21,6 +23,30 @@ export const ProfileSettings: React.FC = () => {
   const [profileSuccess, setProfileSuccess] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [updatingProfile, setUpdatingProfile] = useState(false);
+
+  // Coverage regions (for staff only)
+  const [coverageRegions, setCoverageRegions] = useState<Region[]>([]);
+  const [loadingRegions, setLoadingRegions] = useState(false);
+
+  useEffect(() => {
+    if (user?.role === 'staff' && user?.assignedRegions?.length) {
+      const fetchRegions = async () => {
+        setLoadingRegions(true);
+        try {
+          const res = await regionService.getRegions({ all: true });
+          if (res.success && res.regions) {
+            const matched = res.regions.filter(r => user.assignedRegions?.includes(r._id));
+            setCoverageRegions(matched);
+          }
+        } catch (err) {
+          console.error('Failed to load coverage regions:', err);
+        } finally {
+          setLoadingRegions(false);
+        }
+      };
+      fetchRegions();
+    }
+  }, [user]);
 
   const COUNTRIES = [
     { code: '+92', iso: 'pk', name: 'Pakistan' },
@@ -413,6 +439,47 @@ export const ProfileSettings: React.FC = () => {
             </div>
           </form>
         </div>
+
+        {/* Coverage Regions (Staff Only) */}
+        {user?.role === 'staff' && (
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+            <h3 className="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+              <MapPin className="text-blue-500" size={18} />
+              <span>Assigned Coverage Regions</span>
+            </h3>
+            <p className="text-xs text-slate-400 mb-6">
+              The geographical service areas you are coverage-responsible for phlebotomy and home sampling.
+            </p>
+
+            {loadingRegions ? (
+              <div className="flex items-center gap-2 text-slate-400 text-xs">
+                <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-blue-500 animate-spin" />
+                <span>Loading assigned regions...</span>
+              </div>
+            ) : coverageRegions.length === 0 ? (
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs font-semibold text-slate-400">
+                No coverage regions assigned yet. Contact your administrator.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-2.5">
+                {coverageRegions.map(region => (
+                  <div
+                    key={region._id}
+                    className="px-4 py-3 rounded-xl border border-slate-200 bg-white shadow-sm flex items-center gap-3 hover:border-blue-200 transition-colors"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-blue-50 text-blue-500 flex items-center justify-center shrink-0">
+                      <MapPin size={15} />
+                    </div>
+                    <div className="text-left font-sans">
+                      <span className="block text-xs font-bold text-slate-800">{region.name}</span>
+                      <span className="block text-[10px] text-slate-400 font-semibold mt-0.5">{region.city}, {region.country}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Password / Security Settings Card */}
         <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">

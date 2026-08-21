@@ -173,6 +173,7 @@ export const login = asyncHandler(async (req: Request, res: Response): Promise<v
       googleEmail: user.googleEmail,
       isVerified: user.isVerified,
       hasPassword: !!user.passwordHash,
+      assignedRegions: user.assignedRegions,
     },
   });
 });
@@ -261,6 +262,7 @@ export const me = asyncHandler(async (req: Request, res: Response): Promise<void
       googleEmail: user.googleEmail,
       isVerified: user.isVerified,
       hasPassword: !!user.passwordHash,
+      assignedRegions: user.assignedRegions,
     },
   });
 });
