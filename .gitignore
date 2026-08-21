@@ -31,7 +31,8 @@ AGENTS.md
 
 reports/*
 CBC_Test_Report.pdf
-
+server/src/scratch/*
+server/src/models/scratch/*
 
 ..antigravitycli/*
 .vscode/*
