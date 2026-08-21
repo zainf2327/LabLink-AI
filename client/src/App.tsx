@@ -9,6 +9,7 @@ import { ForgotPassword } from './pages/ForgotPassword';
 import { ResetPassword } from './pages/ResetPassword';
 import Tests from './pages/Tests';
 import PatientDashboard from './pages/patient/Dashboard';
+import EditCheckout from './pages/patient/EditCheckout';
 import Checkout from './pages/patient/Checkout';
 import WalletPage from './pages/patient/WalletPage';
 import { CartPage } from './pages/patient/CartPage';
@@ -68,6 +69,14 @@ export const App: React.FC = () => {
           element={
             <ProtectedRoute allowedRoles={['patient']}>
               <PatientDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/patient/edit-checkout/:bookingId"
+          element={
+            <ProtectedRoute allowedRoles={['patient']}>
+              <EditCheckout />
             </ProtectedRoute>
           }
         />
