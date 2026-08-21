@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 
 export type ConfirmVariant = 'danger' | 'warning' | 'info';
 
 export interface ConfirmConfig {
   title: string;
-  message: string;
+  message: string | React.ReactNode;
   onConfirm: () => void | Promise<void>;
   variant?: ConfirmVariant;
 }
@@ -12,7 +12,7 @@ export interface ConfirmConfig {
 interface ConfirmState {
   isOpen: boolean;
   title: string;
-  message: string;
+  message: string | React.ReactNode;
   variant: ConfirmVariant;
   onConfirm: () => void | Promise<void>;
 }
@@ -24,7 +24,7 @@ let state: ConfirmState = {
   title: '',
   message: '',
   variant: 'warning',
-  onConfirm: () => {},
+  onConfirm: () => { },
 };
 
 const listeners = new Set<Listener>();

@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams, useNavigate } from 'react-router-dom';
 import useAuthStore from '../../store/useAuthStore';
 import { bookingService } from '../../services/booking.service';
 import { walletService } from '../../services/wallet.service';
 import { reservationService } from '../../services/reservation.service';
 import type { Reservation } from '../../services/reservation.service';
+import { catalogService } from '../../services/catalog.service';
+import type { Test } from '../../services/catalog.service';
 
 
 import { reportService } from '../../services/report.service';
@@ -13,7 +15,8 @@ import type { Booking } from '../../services/booking.service';
 import AppLayout from '../../components/layout/AppLayout';
 import { ReportDisclosure } from '../../components/ReportDisclosure';
 import { buildReportFilename } from '../../utils/reportFilename';
-import { useConfirm } from '../../hooks/useConfirm';
+import { CancelBookingModal } from '../../components/CancelBookingModal';
+
 import { useToast } from '../../components/Toast';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 
@@ -39,13 +42,14 @@ import {
   Copy,
   Check,
   AlertTriangle,
-  RefreshCw,
+  RefreshCw
 } from 'lucide-react';
+
+
 
 
 export const PatientDashboard: React.FC = () => {
   const { user } = useAuthStore();
-  const { confirm } = useConfirm();
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
@@ -59,6 +63,10 @@ export const PatientDashboard: React.FC = () => {
 
   const [walletBalance, setWalletBalance] = useState<number>(0);
   const [cancelMessage, setCancelMessage] = useState<string | null>(null);
+  const [editingBooking, setEditingBooking] = useState<Booking | null>(null);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [cancellingBooking, setCancellingBooking] = useState<Booking | null>(null);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'bookings' | 'reports'>(
     tabParam === 'reports' ? 'reports' : 'bookings'
   );
@@ -297,28 +305,9 @@ export const PatientDashboard: React.FC = () => {
   };
 
 
-  const handleCancelBooking = (bookingId: string, wasPaid: boolean) => {
-    confirm({
-      title: 'Cancel Diagnostic Booking',
-      message: 'Are you sure you want to cancel this booking? If you have paid, the amount will be fully refunded to your wallet.',
-      variant: 'danger',
-      onConfirm: async () => {
-        try {
-          const res = await bookingService.cancelBooking(bookingId);
-          if (res.success) {
-            if (wasPaid) {
-              const refundedAmount = res.data.booking.finalAmount;
-              setCancelMessage(`Booking cancelled. $${refundedAmount.toFixed(2)} has been credited to your wallet.`);
-              fetchWallet(); // refresh wallet balance
-              setTimeout(() => setCancelMessage(null), 6000);
-            }
-            fetchBookings();
-          }
-        } catch (err: any) {
-          console.error(err);
-        }
-      },
-    });
+  const handleCancelBooking = (booking: Booking) => {
+    setCancellingBooking(booking);
+    setIsCancelModalOpen(true);
   };
 
   const openReportForBooking = (bookingId: string) => {
@@ -1056,12 +1045,34 @@ export const PatientDashboard: React.FC = () => {
                         <div className="flex items-center gap-3 self-end sm:self-center">
                           {getStatusBadge(booking.status)}
                           {(booking.status === 'scheduled' || booking.status === 'pending_manual_assignment') && (
-                            <button
-                              onClick={() => handleCancelBooking(booking._id, true)}
-                              className="px-3.5 py-1.5 rounded-xl border border-zinc-800 hover:border-red-500/20 bg-slate-50 text-xs font-semibold text-slate-500 hover:text-red-400 transition-all cursor-pointer"
-                            >
-                              Cancel
-                            </button>
+                            <>
+                              {/* Edit Button (only allowed up to 24h before scheduledAt) */}
+                              {(() => {
+                                const isEditable = (() => {
+                                  if (!booking.homeSampling?.scheduledAt) return true;
+                                  const hoursRemaining = (new Date(booking.homeSampling.scheduledAt).getTime() - Date.now()) / (1000 * 60 * 60);
+                                  return hoursRemaining >= 24;
+                                })();
+                                return isEditable ? (
+                                  <button
+                                    onClick={() => {
+                                      setEditingBooking(booking);
+                                      setIsEditModalOpen(true);
+                                    }}
+                                    className="px-3.5 py-1.5 rounded-xl border border-brand-100 hover:border-brand-200 bg-brand-50/30 text-xs font-semibold text-brand-600 hover:bg-brand-50 hover:text-brand-700 transition-all cursor-pointer"
+                                  >
+                                    Edit Tests
+                                  </button>
+                                ) : null;
+                              })()}
+
+                              <button
+                                onClick={() => handleCancelBooking(booking)}
+                                className="px-3.5 py-1.5 rounded-xl border border-zinc-800 hover:border-red-500/20 bg-slate-50 text-xs font-semibold text-slate-500 hover:text-red-400 transition-all cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </>
                           )}
                           {booking.status === 'pending_payment' && (
                             <Link
@@ -1412,6 +1423,52 @@ export const PatientDashboard: React.FC = () => {
           </div>
         </div>
       )}
+      <EditBookingModal
+        isOpen={isEditModalOpen}
+        booking={editingBooking}
+        onClose={() => {
+          setIsEditModalOpen(false);
+          setEditingBooking(null);
+        }}
+      />
+      <CancelBookingModal
+        isOpen={isCancelModalOpen}
+        booking={cancellingBooking}
+        onClose={() => {
+          setIsCancelModalOpen(false);
+          setCancellingBooking(null);
+        }}
+        onConfirm={async () => {
+          if (!cancellingBooking) return;
+          try {
+            const res = await bookingService.cancelBooking(cancellingBooking._id);
+            if (res.success) {
+              setCancelMessage(res.message);
+
+              const hasSampling = !!cancellingBooking.homeSampling?.scheduledAt;
+              const scheduledTime = hasSampling ? new Date(cancellingBooking.homeSampling!.scheduledAt!).getTime() : 0;
+              const hoursRemaining = hasSampling ? (scheduledTime - Date.now()) / (1000 * 60 * 60) : 0;
+
+              let refundAmount = cancellingBooking.finalAmount;
+              if (hasSampling) {
+                if (hoursRemaining < 6) {
+                  refundAmount = 0;
+                } else if (hoursRemaining < 24) {
+                  refundAmount = cancellingBooking.finalAmount * 0.5;
+                }
+              }
+
+              toast.success(`Your booking is cancelled with $${refundAmount.toFixed(2)} refund.`);
+              fetchWallet(); // refresh wallet balance
+              setTimeout(() => setCancelMessage(null), 8000);
+              fetchBookings();
+            }
+          } catch (err: any) {
+            console.error(err);
+            toast.error(err.response?.data?.message || 'Failed to cancel booking.');
+          }
+        }}
+      />
     </AppLayout>
   );
 };
@@ -1441,5 +1498,174 @@ const Loader: React.FC<{ className?: string; size?: number }> = ({ className, si
     ></path>
   </svg>
 );
+
+
+interface EditBookingModalContentProps {
+  booking: Booking;
+  onClose: () => void;
+  availableTests: Test[];
+}
+
+const EditBookingModalContent: React.FC<EditBookingModalContentProps> = ({ booking, onClose, availableTests }) => {
+  const toast = useToast();
+  const navigate = useNavigate();
+
+  const [selectedTests, setSelectedTests] = useState<string[]>(
+    booking.tests.map((t) => t.testId)
+  );
+
+  const handleToggleTest = (testId: string) => {
+    setSelectedTests((prev) => {
+      if (prev.includes(testId)) {
+        if (prev.length === 1) {
+          toast.warning('A booking must contain at least one test.');
+          return prev;
+        }
+        return prev.filter((id) => id !== testId);
+      } else {
+        const testObj = availableTests.find((t) => t._id === testId);
+        if (booking.homeSampling?.requested && testObj && !testObj.isHomeCollectionAvailable) {
+          toast.warning(`Home collection is not available for test: "${testObj.name}"`);
+          return prev;
+        }
+        return [...prev, testId];
+      }
+    });
+  };
+
+  const handleConfirmEdit = () => {
+    if (selectedTests.length === 0) {
+      toast.warning('Please select at least one test.');
+      return;
+    }
+    navigate(`/patient/edit-checkout/${booking._id}`, {
+      state: { selectedTests },
+    });
+    onClose();
+  };
+
+  const filteredTests = booking.homeSampling?.requested
+    ? availableTests.filter((t) => t.isHomeCollectionAvailable)
+    : availableTests;
+
+  return (
+    <div className="text-slate-800">
+      <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">
+        Select Diagnostic Tests
+      </h4>
+      <div className="max-h-[350px] overflow-y-auto border border-slate-200 rounded-xl p-3 space-y-2 bg-slate-50/50">
+        {filteredTests.map((test) => {
+          const isChecked = selectedTests.includes(test._id || '');
+          return (
+            <label
+              key={test._id}
+              className={`flex items-start gap-3 p-2.5 rounded-lg border transition-all cursor-pointer ${
+                isChecked
+                  ? 'border-brand-500 bg-brand-50/20 shadow-sm'
+                  : 'border-slate-200 bg-white hover:border-slate-300'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={isChecked}
+                onChange={() => handleToggleTest(test._id || '')}
+                className="mt-1 rounded text-brand-600 focus:ring-brand-500"
+              />
+              <div className="flex-1">
+                <div className="flex justify-between items-start">
+                  <span className="font-bold text-xs text-slate-700">{test.name}</span>
+                  <span className="font-black text-xs text-brand-600">${test.price.toFixed(2)}</span>
+                </div>
+                <p className="text-[10px] text-slate-400 font-medium leading-tight mt-0.5">{test.description}</p>
+              </div>
+            </label>
+          );
+        })}
+        {filteredTests.length === 0 && (
+          <div className="text-center py-8 text-xs text-slate-400 font-medium">
+            No compatible tests found.
+          </div>
+        )}
+      </div>
+
+      <div className="flex gap-3 pt-6 mt-6 border-t border-slate-100 justify-end">
+        <button
+          onClick={onClose}
+          className="px-6 py-2.5 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold transition-all hover:bg-slate-50 cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          onClick={handleConfirmEdit}
+          disabled={selectedTests.length === 0}
+          className="px-6 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold transition-all disabled:opacity-50 cursor-pointer"
+        >
+          Review Changes
+        </button>
+      </div>
+    </div>
+  );
+};
+
+interface EditBookingModalProps {
+  isOpen: boolean;
+  booking: Booking | null;
+  onClose: () => void;
+}
+
+const EditBookingModal: React.FC<EditBookingModalProps> = ({ isOpen, booking, onClose }) => {
+  const [availableTests, setAvailableTests] = useState<Test[]>([]);
+  const toast = useToast();
+
+  useEffect(() => {
+    if (isOpen && booking) {
+      const fetchTests = async () => {
+        try {
+          const res = await catalogService.getTests({ page: 1, limit: 100 });
+          if (res.success) {
+            setAvailableTests(res.tests.filter((t) => t.isActive));
+          }
+        } catch (err) {
+          console.error(err);
+          toast.error('Failed to load active diagnostic catalog.');
+        }
+      };
+      fetchTests();
+    }
+  }, [isOpen, booking, toast]);
+
+  if (!isOpen || !booking) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fade-in">
+      <div className="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl border border-slate-100 overflow-hidden flex flex-col max-h-[90vh]">
+        <div className="flex items-center justify-between p-6 border-b border-slate-100">
+          <div>
+            <h3 className="text-base font-extrabold text-slate-800 tracking-tight">
+              Edit Diagnostic Booking
+            </h3>
+            <p className="text-[10px] text-slate-400 font-semibold mt-0.5 uppercase tracking-wider">
+              Booking #{booking._id.substring(18).toUpperCase()}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-600 transition-all cursor-pointer"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-6">
+            <EditBookingModalContent
+              booking={booking}
+              onClose={onClose}
+              availableTests={availableTests}
+            />
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export default PatientDashboard;
