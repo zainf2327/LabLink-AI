@@ -127,6 +127,54 @@ export const bookingService = {
     return response.data;
   },
 
+  async editBookingPreview(
+    id: string,
+    tests: string[]
+  ): Promise<{
+    success: boolean;
+    data: {
+      newTotal: number;
+      newDiscount: number;
+      newFinalAmount: number;
+      priceDiff: number;
+      refundAmount: number;
+      walletAmountToCharge: number;
+      stripeAmountToCharge: number;
+      stripePaymentRequired: boolean;
+      newTests: { testId: string; name: string; price: number }[];
+    };
+  }> {
+    console.log('[editBookingPreview] Request details:', {
+      baseURL: api.defaults.baseURL,
+      path: `/bookings/${id}/edit-preview`,
+      tests
+    });
+    const response = await api.post(`/bookings/${id}/edit-preview`, { tests });
+    return response.data;
+  },
+
+  async editBookingConfirm(
+    id: string,
+    tests: string[]
+  ): Promise<{
+    success: boolean;
+    message: string;
+    data: {
+      booking: Booking;
+      requiresPayment: boolean;
+      clientSecret?: string | null;
+      paymentId?: string;
+    };
+  }> {
+    console.log('[editBookingConfirm] Request details:', {
+      baseURL: api.defaults.baseURL,
+      path: `/bookings/${id}/edit-confirm`,
+      tests
+    });
+    const response = await api.post(`/bookings/${id}/edit-confirm`, { tests });
+    return response.data;
+  },
+
   async assignStaff(
     id: string,
     assignedStaffId: string | null

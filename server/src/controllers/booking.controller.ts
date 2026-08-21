@@ -251,11 +251,30 @@ export const cancelBooking = asyncHandler(async (req: Request, res: Response): P
   booking.status = 'cancelled';
   await booking.save();
 
+  // Tiered Cancellation Refund Calculations
+  let refundAmount = booking.finalAmount;
+  let cancellationMessage = 'Booking cancelled successfully';
+
+  if (req.user.role === 'patient' && booking.homeSampling && booking.homeSampling.scheduledAt) {
+    const hoursRemaining = (booking.homeSampling.scheduledAt.getTime() - Date.now()) / (1000 * 60 * 60);
+    if (hoursRemaining < 6) {
+      refundAmount = 0;
+      cancellationMessage = 'Booking cancelled. Since cancellation was requested less than 6 hours before the appointment slot, no refund is issued.';
+    } else if (hoursRemaining < 24) {
+      refundAmount = booking.finalAmount * 0.5;
+      cancellationMessage = `Booking cancelled. Since cancellation was requested between 6 and 24 hours before the appointment slot, a 50% refund of $${refundAmount.toFixed(2)} is credited to your wallet.`;
+    } else {
+      cancellationMessage = `Booking cancelled. A full refund of $${refundAmount.toFixed(2)} is credited to your wallet.`;
+    }
+  } else if (booking.finalAmount > 0) {
+    cancellationMessage = `Booking cancelled. A full refund of $${refundAmount.toFixed(2)} is credited to the patient's wallet.`;
+  }
+
   // Credit wallet if booking was already paid (scheduled or beyond)
   const paidStatuses = ['scheduled', 'pending_manual_assignment', 'sample_collected', 'in_lab', 'report_ready'];
-  if (paidStatuses.includes(previousStatus) && booking.finalAmount > 0) {
+  if (paidStatuses.includes(previousStatus) && booking.finalAmount > 0 && refundAmount > 0) {
     try {
-      await paymentService.creditWalletOnCancellation(booking);
+      await paymentService.creditWalletOnCancellation(booking, refundAmount);
     } catch (err) {
       logger.error('Failed to credit wallet on cancellation:', err);
     }
@@ -295,7 +314,7 @@ export const cancelBooking = asyncHandler(async (req: Request, res: Response): P
 
   res.status(200).json({
     success: true,
-    message: 'Booking cancelled successfully',
+    message: cancellationMessage,
     data: { booking },
   });
 });
@@ -465,4 +484,220 @@ export const autoAssignAllBookings = asyncHandler(async (req: Request, res: Resp
     message: `Processed ${results.total} unassigned bookings. Assigned: ${results.assignedCount}, Unassigned: ${results.unassignedCount}`,
     data: results
   });
+});
+
+export const editBookingPreview = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const booking = await Booking.findById(req.params.id);
+  if (!booking) {
+    res.status(404).json({ success: false, message: 'Booking not found' });
+    return;
+  }
+
+  if (booking.patientId.toString() !== req.user.id) {
+    res.status(403).json({ success: false, message: 'Forbidden' });
+    return;
+  }
+
+  if (booking.status !== 'scheduled' && booking.status !== 'pending_manual_assignment') {
+    res.status(400).json({
+      success: false,
+      message: 'Only bookings in scheduled or pending manual assignment state can be edited',
+    });
+    return;
+  }
+
+  if (booking.homeSampling && booking.homeSampling.scheduledAt) {
+    const hoursRemaining = (booking.homeSampling.scheduledAt.getTime() - Date.now()) / (1000 * 60 * 60);
+    if (hoursRemaining < 24) {
+      res.status(400).json({
+        success: false,
+        message: 'Bookings can only be edited up to 24 hours before the scheduled slot.',
+      });
+      return;
+    }
+  }
+
+  const { tests: newTestIds } = req.body;
+  if (!newTestIds || !Array.isArray(newTestIds) || newTestIds.length === 0) {
+    res.status(400).json({ success: false, message: 'Booking must contain at least one test' });
+    return;
+  }
+
+  const pricing = await bookingService.calculateBookingEditPrice(booking, newTestIds);
+  const priceDiff = pricing.finalAmount - booking.finalAmount;
+
+  let refundAmount = 0;
+  let walletAmountToCharge = 0;
+  let stripeAmountToCharge = 0;
+  let stripePaymentRequired = false;
+
+  if (priceDiff <= 0) {
+    refundAmount = -priceDiff;
+  } else {
+    const patient = await User.findById(req.user.id);
+    if (!patient) {
+      res.status(404).json({ success: false, message: 'Patient not found' });
+      return;
+    }
+    walletAmountToCharge = Math.min(patient.walletBalance, priceDiff);
+    stripeAmountToCharge = priceDiff - walletAmountToCharge;
+    stripePaymentRequired = stripeAmountToCharge > 0;
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      newTotal: pricing.totalAmount,
+      newDiscount: pricing.discountAmount,
+      newFinalAmount: pricing.finalAmount,
+      priceDiff,
+      refundAmount,
+      walletAmountToCharge,
+      stripeAmountToCharge,
+      stripePaymentRequired,
+      newTests: pricing.snapshotTests,
+    },
+  });
+});
+
+export const editBookingConfirm = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const booking = await Booking.findById(req.params.id);
+  if (!booking) {
+    res.status(404).json({ success: false, message: 'Booking not found' });
+    return;
+  }
+
+  if (booking.patientId.toString() !== req.user.id) {
+    res.status(403).json({ success: false, message: 'Forbidden' });
+    return;
+  }
+
+  if (booking.status !== 'scheduled' && booking.status !== 'pending_manual_assignment') {
+    res.status(400).json({
+      success: false,
+      message: 'Only bookings in scheduled or pending manual assignment state can be edited',
+    });
+    return;
+  }
+
+  if (booking.homeSampling && booking.homeSampling.scheduledAt) {
+    const hoursRemaining = (booking.homeSampling.scheduledAt.getTime() - Date.now()) / (1000 * 60 * 60);
+    if (hoursRemaining < 24) {
+      res.status(400).json({
+        success: false,
+        message: 'Bookings can only be edited up to 24 hours before the scheduled slot.',
+      });
+      return;
+    }
+  }
+
+  const { tests: newTestIds } = req.body;
+  if (!newTestIds || !Array.isArray(newTestIds) || newTestIds.length === 0) {
+    res.status(400).json({ success: false, message: 'Booking must contain at least one test' });
+    return;
+  }
+
+  const pricing = await bookingService.calculateBookingEditPrice(booking, newTestIds);
+  const priceDiff = pricing.finalAmount - booking.finalAmount;
+
+  if (priceDiff <= 0) {
+    // 1. Price decreased or no change: refund difference to wallet and apply edit immediately
+    if (priceDiff < 0) {
+      const refund = -priceDiff;
+      await User.findByIdAndUpdate(booking.patientId, { $inc: { walletBalance: refund } });
+      const WalletTransaction = (await import('../models/WalletTransaction.model.js')).default;
+      await WalletTransaction.create({
+        userId: booking.patientId,
+        type: 'credit',
+        amount: refund,
+        reason: 'cancellation_refund',
+        bookingId: booking._id,
+        note: `Refund for booking edit of tests. Original price: $${booking.finalAmount.toFixed(2)}, New price: $${pricing.finalAmount.toFixed(2)}.`,
+      });
+    }
+
+    const updatedBooking = await bookingService.applyBookingEdit(booking._id.toString(), newTestIds, 0);
+
+    res.status(200).json({
+      success: true,
+      message: 'Booking edited successfully. Price adjustment refunded to wallet.',
+      data: { booking: updatedBooking, requiresPayment: false },
+    });
+    return;
+  } else {
+    // 2. Price increased: charge wallet first, then Stripe
+    const patient = await User.findById(req.user.id);
+    if (!patient) {
+      res.status(404).json({ success: false, message: 'Patient not found' });
+      return;
+    }
+
+    const walletAmountToCharge = Math.min(patient.walletBalance, priceDiff);
+    const stripeAmountToCharge = priceDiff - walletAmountToCharge;
+
+    if (stripeAmountToCharge === 0) {
+      // Deduct from wallet and apply immediately
+      const updatedBooking = await bookingService.applyBookingEdit(
+        booking._id.toString(),
+        newTestIds,
+        walletAmountToCharge
+      );
+
+      res.status(200).json({
+        success: true,
+        message: 'Booking edited successfully. Difference paid from wallet.',
+        data: { booking: updatedBooking, requiresPayment: false },
+      });
+      return;
+    } else {
+      // Stripe payment required for the remaining difference
+      const amountInCents = Math.round(stripeAmountToCharge * 100);
+      const { stripeService } = await import('../services/stripe.service.js');
+      const intent = await stripeService.createPaymentIntent(
+        amountInCents,
+        'usd',
+        booking._id.toString(),
+        undefined,
+        {
+          action: 'booking_edit',
+          bookingId: booking._id.toString(),
+          newTestIds: JSON.stringify(newTestIds),
+          walletAmountUsed: walletAmountToCharge.toString(),
+        }
+      );
+
+      const Payment = (await import('../models/Payment.model.js')).default;
+      const paymentDoc = new Payment({
+        bookingId: booking._id,
+        patientId: booking.patientId,
+        amount: stripeAmountToCharge,
+        walletAmountUsed: walletAmountToCharge,
+        currency: 'usd',
+        method: 'stripe',
+        stripePaymentIntentId: intent.id,
+        status: 'pending',
+      });
+      await paymentDoc.save();
+
+      res.status(200).json({
+        success: true,
+        message: 'Stripe payment required to finalize booking edit.',
+        data: {
+          requiresPayment: true,
+          clientSecret: intent.client_secret,
+          paymentId: paymentDoc._id.toString(),
+        },
+      });
+    }
+  }
 });

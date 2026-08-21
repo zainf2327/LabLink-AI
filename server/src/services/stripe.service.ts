@@ -12,13 +12,14 @@ export const stripeService = {
     amountInCents: number,
     currency: string,
     bookingId: string,
-    idempotencyKey?: string
+    idempotencyKey?: string,
+    metadata?: Record<string, string>
   ): Promise<{ id: string; client_secret: string | null }> {
     try {
       const intent = await stripe.paymentIntents.create({
         amount: amountInCents,
         currency: currency.toLowerCase(),
-        metadata: { bookingId },
+        metadata: { bookingId, ...metadata },
         automatic_payment_methods: {
           enabled: true,
         },
@@ -37,7 +38,7 @@ export const stripeService = {
 
   async retrievePaymentIntent(
     paymentIntentId: string
-  ): Promise<{ status: string; client_secret: string | null }> {
+  ): Promise<{ status: string; client_secret: string | null; metadata?: Stripe.Metadata }> {
     const maxRetries = 5;
     const delayMs = 500;
 
@@ -50,6 +51,7 @@ export const stripeService = {
           return {
             status: intent.status,
             client_secret: intent.client_secret,
+            metadata: intent.metadata,
           };
         }
 

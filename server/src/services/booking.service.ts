@@ -649,5 +649,163 @@ export const bookingService = {
       throw error;
     }
   },
+
+  async calculateBookingEditPrice(
+    booking: IBooking,
+    newTestIds: string[]
+  ): Promise<{ snapshotTests: any[]; totalAmount: number; discountAmount: number; finalAmount: number }> {
+    const foundTests = await Test.find({ _id: { $in: newTestIds } });
+    if (foundTests.length !== newTestIds.length) {
+      throw new AppError('One or more selected tests do not exist', 400);
+    }
+    const inactiveTest = foundTests.find((t) => !t.isActive);
+    if (inactiveTest) {
+      throw new AppError(`Test "${inactiveTest.name}" is not active`, 400);
+    }
+
+    if (booking.homeSampling && booking.homeSampling.requested) {
+      const nonHomeCollectionTest = foundTests.find((t) => !t.isHomeCollectionAvailable);
+      if (nonHomeCollectionTest) {
+        throw new AppError(`Home collection is not available for test: "${nonHomeCollectionTest.name}"`, 400);
+      }
+    }
+
+    const snapshotTests = foundTests.map((t) => ({
+      testId: t._id as mongoose.Types.ObjectId,
+      name: t.name,
+      price: t.price,
+    }));
+
+    const totalAmount = snapshotTests.reduce((sum, t) => sum + t.price, 0);
+
+    const activeSubscription = await Subscription.findOne({
+      userId: booking.patientId,
+      status: 'active',
+    }).populate('planId');
+    const subDiscountPercent = activeSubscription?.planSnapshot?.testDiscountPercent || 0;
+    const subDiscountAmount = (subDiscountPercent / 100) * totalAmount;
+    const amountAfterSub = totalAmount - subDiscountAmount;
+
+    let couponDiscount = 0;
+    if (booking.couponId) {
+      const couponDoc = await Coupon.findById(booking.couponId);
+      if (couponDoc) {
+        if (couponDoc.minOrderValue !== undefined && couponDoc.minOrderValue !== null && amountAfterSub < couponDoc.minOrderValue) {
+          couponDiscount = 0;
+        } else {
+          if (couponDoc.discountType === 'percentage') {
+            couponDiscount = (couponDoc.discountValue / 100) * amountAfterSub;
+          } else {
+            couponDiscount = couponDoc.discountValue;
+          }
+          couponDiscount = Math.min(couponDiscount, amountAfterSub);
+        }
+      }
+    }
+
+    const discountAmount = subDiscountAmount + couponDiscount;
+    const finalAmount = Math.max(0, totalAmount - discountAmount);
+
+    return {
+      snapshotTests,
+      totalAmount,
+      discountAmount,
+      finalAmount,
+    };
+  },
+
+  async applyBookingEdit(
+    bookingId: string,
+    newTestIds: string[],
+    additionalWalletUsed: number,
+    paymentId?: string
+  ): Promise<IBooking> {
+    const booking = await Booking.findById(bookingId);
+    if (!booking) {
+      throw new AppError('Booking not found', 404);
+    }
+
+    // Server-side safety safeguard: Ensure 24-hour window hasn't expired since session start
+    if (booking.homeSampling && booking.homeSampling.scheduledAt) {
+      const hoursRemaining = (booking.homeSampling.scheduledAt.getTime() - Date.now()) / (1000 * 60 * 60);
+      if (hoursRemaining < 24) {
+        logger.warn(`[applyBookingEdit] Edit deadline expired for booking ${bookingId}. Refunding payment to wallet.`);
+        
+        let refundWalletAmount = additionalWalletUsed;
+        if (paymentId) {
+          const Payment = (await import('../models/Payment.model.js')).default;
+          const paymentDoc = await Payment.findById(paymentId);
+          if (paymentDoc) {
+            refundWalletAmount += paymentDoc.amount;
+            paymentDoc.status = 'failed';
+            await paymentDoc.save();
+          }
+        }
+
+        if (refundWalletAmount > 0) {
+          const User = (await import('../models/User.model.js')).default;
+          await User.findByIdAndUpdate(booking.patientId, { $inc: { walletBalance: refundWalletAmount } });
+          const WalletTransaction = (await import('../models/WalletTransaction.model.js')).default;
+          const txn = new WalletTransaction({
+            userId: booking.patientId,
+            type: 'credit',
+            amount: refundWalletAmount,
+            reason: 'cancellation_refund',
+            bookingId: booking._id,
+            note: `Refund for booking edit surcharge. The 24-hour edit window expired before payment finalized.`,
+          });
+          await txn.save();
+        }
+
+        throw new AppError('The 24-hour edit window has expired. Modification failed and surcharge has been refunded to wallet.', 400);
+      }
+    }
+
+    const { snapshotTests, totalAmount, discountAmount, finalAmount } = await this.calculateBookingEditPrice(booking, newTestIds);
+
+    if (additionalWalletUsed > 0) {
+      const patient = await User.findById(booking.patientId);
+      if (!patient) {
+        throw new AppError('Patient not found', 404);
+      }
+
+      await User.findByIdAndUpdate(
+        patient._id,
+        { $inc: { walletBalance: -additionalWalletUsed } },
+        { returnDocument: 'after' }
+      );
+
+      const WalletTransaction = (await import('../models/WalletTransaction.model.js')).default;
+      const txn = new WalletTransaction({
+        userId: patient._id,
+        type: 'debit',
+        amount: additionalWalletUsed,
+        reason: 'booking_payment',
+        bookingId: booking._id,
+        note: `Additional wallet deduction for editing booking ${booking._id.toString()}`,
+      });
+      await txn.save();
+    }
+
+    booking.tests = snapshotTests;
+    booking.totalAmount = totalAmount;
+    booking.discountAmount = discountAmount;
+    booking.finalAmount = finalAmount;
+    booking.walletAmountUsed += additionalWalletUsed;
+    if (paymentId) {
+      booking.paymentId = new mongoose.Types.ObjectId(paymentId);
+    }
+    booking.markModified('tests');
+    await booking.save();
+
+    try {
+      await this.removeCalendarEvents(booking);
+      await this.syncBookingToCalendar(booking);
+    } catch (err) {
+      logger.error('Failed to sync to Google Calendar on booking edit:', err);
+    }
+
+    return booking;
+  },
 };
 

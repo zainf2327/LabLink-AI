@@ -301,10 +301,9 @@ export const paymentService = {
     await txn.save();
   },
 
-  async creditWalletOnCancellation(booking: IBooking): Promise<void> {
-    if (booking.finalAmount <= 0) return;
-
-    const refundAmount = booking.finalAmount;
+  async creditWalletOnCancellation(booking: IBooking, customRefundAmount?: number): Promise<void> {
+    const refundAmount = typeof customRefundAmount === 'number' ? customRefundAmount : booking.finalAmount;
+    if (refundAmount <= 0) return;
 
     await User.findByIdAndUpdate(
       booking.patientId,
@@ -318,7 +317,7 @@ export const paymentService = {
       amount: refundAmount,
       reason: 'cancellation_refund',
       bookingId: booking._id,
-      note: `Wallet credited for cancellation of booking ${booking._id.toString()}`,
+      note: `Wallet credited for cancellation of booking ${booking._id.toString()}. Refund amount: $${refundAmount.toFixed(2)} (original cost: $${booking.finalAmount.toFixed(2)})`,
     });
     await txn.save();
   },
@@ -397,7 +396,23 @@ export const paymentService = {
       return;
     }
 
-    if (payment.reservationId) {
+    if (stripeIntent.metadata && stripeIntent.metadata.action === 'booking_edit') {
+      // Handle booking edit payment completion
+      const bookingId = stripeIntent.metadata.bookingId;
+      const newTestIds = JSON.parse(stripeIntent.metadata.newTestIds);
+      const walletAmountUsed = parseFloat(stripeIntent.metadata.walletAmountUsed || '0');
+
+      const updatedBooking = await bookingService.applyBookingEdit(
+        bookingId,
+        newTestIds,
+        walletAmountUsed,
+        payment._id.toString()
+      );
+
+      payment.bookingId = updatedBooking._id as mongoose.Types.ObjectId;
+      await payment.save();
+      logger.info(`[${source === 'webhook' ? 'Webhook' : 'Confirm Endpoint'}] Booking edit payment processed successfully for Booking: ${bookingId}`);
+    } else if (payment.reservationId) {
       // 1. Promote reservation
       const booking = await bookingService.completeReservation(payment.reservationId!.toString(), payment._id.toString());
       payment.bookingId = booking._id as mongoose.Types.ObjectId;

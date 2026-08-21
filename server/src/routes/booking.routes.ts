@@ -1,9 +1,9 @@
 import { Router } from 'express';
-import { createBooking, getMyBookings, getBookingById, getAllBookings, updateBookingStatus, cancelBooking, assignStaff, autoAssignBooking, autoAssignAllBookings } from '../controllers/booking.controller.js';
+import { createBooking, getMyBookings, getBookingById, getAllBookings, updateBookingStatus, cancelBooking, assignStaff, autoAssignBooking, autoAssignAllBookings, editBookingPreview, editBookingConfirm } from '../controllers/booking.controller.js';
 import { authenticate } from '../middleware/auth.middleware.js';
 import { authorize } from '../middleware/role.middleware.js';
 import { validate } from '../middleware/validate.middleware.js';
-import { createBookingSchema, updateBookingStatusSchema, assignStaffSchema } from '../utils/validators.js';
+import { createBookingSchema, updateBookingStatusSchema, assignStaffSchema, editBookingSchema } from '../utils/validators.js';
 import { resolveSubscription } from '../middleware/subscriptionResolver.middleware.js';
 
 const router = Router();
@@ -14,6 +14,8 @@ router.use(authenticate, resolveSubscription);
 // Patient actions
 router.post('/', authorize('patient'), validate(createBookingSchema), createBooking);
 router.get('/me', authorize('patient'), getMyBookings);
+router.post('/:id/edit-preview', authorize('patient'), validate(editBookingSchema), editBookingPreview);
+router.post('/:id/edit-confirm', authorize('patient'), validate(editBookingSchema), editBookingConfirm);
 
 // Shared role read access
 router.get('/:id', authorize('patient', 'staff', 'admin'), getBookingById);

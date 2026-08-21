@@ -186,3 +186,7 @@ export const topUpWalletSchema = z.object({
 export const confirmTopUpSchema = z.object({
   paymentIntentId: z.string().min(1, 'Payment intent ID is required'),
 });
+
+export const editBookingSchema = z.object({
+  tests: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid test ID')).min(1, 'Booking must contain at least one test'),
+});
