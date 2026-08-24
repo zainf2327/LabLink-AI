@@ -2,15 +2,14 @@ import { api } from './api';
 import type { Test } from './catalog.service';
 
 export interface TestBundle {
-  id?: string;
-  _id?: string;
+  _id: string;
   name: string;
   description: string;
   tests: Test[];
   price: number;
-  duration?: string;
+  duration: string;
   isHomeCollectionAvailable: boolean;
-  isActive?: boolean;
+  isActive: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

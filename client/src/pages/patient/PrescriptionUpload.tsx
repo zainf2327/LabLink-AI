@@ -275,7 +275,7 @@ export const PrescriptionUpload: React.FC = () => {
                   </p>
                 </div>
               </div>
-            ) : (
+            ) : result ? (
               // Results Display
               <div className="bg-white border border-slate-200 p-6 rounded-2xl shadow-xs space-y-6 animate-fadeIn">
                 {result.isPrescription === false ? (
@@ -403,7 +403,8 @@ export const PrescriptionUpload: React.FC = () => {
                   )}
                 </div>
               </div>
-            )}
+            ) : null}
+
           </div>
         </div>
       </div>
