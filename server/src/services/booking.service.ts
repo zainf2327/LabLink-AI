@@ -19,7 +19,8 @@ export const bookingService = {
     patientId: string,
     data: {
       forMemberId?: string | null;
-      tests: string[];
+      tests?: string[];
+      bundles?: string[];
       couponCode?: string | null;
       homeSampling?: {
         requested: boolean;
@@ -35,22 +36,38 @@ export const bookingService = {
       notes?: string;
     }
   ): Promise<IBooking> {
-    const { forMemberId, tests, couponCode, homeSampling, notes } = data;
+    const { forMemberId, tests = [], bundles = [], couponCode, homeSampling, notes } = data;
 
-    // 1. Validate tests array
-    if (!tests || !Array.isArray(tests) || tests.length === 0) {
-      throw new AppError('Booking must contain at least one test', 400);
+    // 1. Validate tests or bundles array
+    if ((!tests || tests.length === 0) && (!bundles || bundles.length === 0)) {
+      throw new AppError('Booking must contain at least one test or bundle', 400);
     }
 
     // 2. Fetch selected tests and verify active
-    const foundTests = await Test.find({ _id: { $in: tests } });
-    if (foundTests.length !== tests.length) {
-      throw new AppError('One or more selected tests do not exist', 400);
+    let foundTests: any[] = [];
+    if (tests && tests.length > 0) {
+      foundTests = await Test.find({ _id: { $in: tests } });
+      if (foundTests.length !== tests.length) {
+        throw new AppError('One or more selected tests do not exist', 400);
+      }
+      const inactiveTest = foundTests.find((t) => !t.isActive);
+      if (inactiveTest) {
+        throw new AppError(`Test "${inactiveTest.name}" is not active`, 400);
+      }
     }
 
-    const inactiveTest = foundTests.find((t) => !t.isActive);
-    if (inactiveTest) {
-      throw new AppError(`Test "${inactiveTest.name}" is not active`, 400);
+    // Fetch selected bundles and verify active
+    let foundBundles: any[] = [];
+    if (bundles && bundles.length > 0) {
+      const TestBundle = (await import('../models/TestBundle.model.js')).default;
+      foundBundles = await TestBundle.find({ _id: { $in: bundles } }).populate('tests');
+      if (foundBundles.length !== bundles.length) {
+        throw new AppError('One or more selected test bundles do not exist', 400);
+      }
+      const inactiveBundle = foundBundles.find((b) => !b.isActive);
+      if (inactiveBundle) {
+        throw new AppError(`Test bundle "${inactiveBundle.name}" is not active`, 400);
+      }
     }
 
     // Fetch active subscription for family gates and discount calculations
@@ -92,7 +109,23 @@ export const bookingService = {
           throw new AppError('Street address is required for home sampling', 400);
         }
 
-        const nonHomeCollectionTest = foundTests.find((t) => !t.isHomeCollectionAvailable);
+        // Combine all tests (individual tests + tests inside bundles) to check home sampling
+        const allTestsToCheck = [...foundTests];
+        for (const bundle of foundBundles) {
+          if (bundle.isHomeCollectionAvailable === false) {
+            throw new AppError(
+              `Home collection is not available for package: "${bundle.name}"`,
+              400
+            );
+          }
+          for (const test of bundle.tests) {
+            if (!allTestsToCheck.some((t) => t._id.toString() === test._id.toString())) {
+              allTestsToCheck.push(test);
+            }
+          }
+        }
+
+        const nonHomeCollectionTest = allTestsToCheck.find((t) => !t.isHomeCollectionAvailable);
         if (nonHomeCollectionTest) {
           throw new AppError(
             `Home collection is not available for test: "${nonHomeCollectionTest.name}"`,
@@ -125,12 +158,52 @@ export const bookingService = {
       throw new AppError('Scheduling details are required', 400);
     }
 
-    // 5. Snapshot test price and name
-    const snapshotTests = foundTests.map((t) => ({
-      testId: t._id as mongoose.Types.ObjectId,
-      name: t.name,
-      price: t.price,
-    }));
+    // 5. Snapshot test price and name (expanding bundles with pro-rated prices)
+    const snapshotTests: { testId: mongoose.Types.ObjectId; name: string; price: number }[] = [];
+    const snapshotBundles: { bundleId: mongoose.Types.ObjectId; name: string; price: number }[] = [];
+
+    // Add individual tests
+    for (const test of foundTests) {
+      snapshotTests.push({
+        testId: test._id as mongoose.Types.ObjectId,
+        name: test.name,
+        price: test.price,
+      });
+    }
+
+    // Add bundles and expand tests inside them
+    for (const bundle of foundBundles) {
+      snapshotBundles.push({
+        bundleId: bundle._id as mongoose.Types.ObjectId,
+        name: bundle.name,
+        price: bundle.price,
+      });
+
+      const totalOriginalPrice = bundle.tests.reduce((sum: number, t: any) => sum + t.price, 0);
+      let allocatedSum = 0;
+
+      for (let i = 0; i < bundle.tests.length; i++) {
+        const test = bundle.tests[i];
+        let proRatedPrice = 0;
+
+        if (i === bundle.tests.length - 1) {
+          proRatedPrice = parseFloat((bundle.price - allocatedSum).toFixed(2));
+        } else {
+          if (totalOriginalPrice > 0) {
+            proRatedPrice = parseFloat(((test.price / totalOriginalPrice) * bundle.price).toFixed(2));
+          } else {
+            proRatedPrice = parseFloat((bundle.price / bundle.tests.length).toFixed(2));
+          }
+          allocatedSum += proRatedPrice;
+        }
+
+        snapshotTests.push({
+          testId: test._id as mongoose.Types.ObjectId,
+          name: test.name,
+          price: proRatedPrice,
+        });
+      }
+    }
 
     // 6. Calculate totalAmount
     const totalAmount = snapshotTests.reduce((sum, t) => sum + t.price, 0);
@@ -207,6 +280,7 @@ export const bookingService = {
       patientId: new mongoose.Types.ObjectId(patientId),
       forMemberId: forMemberId ? new mongoose.Types.ObjectId(forMemberId) : null,
       tests: snapshotTests,
+      bundles: snapshotBundles,
       status: 'pending_payment',
       totalAmount,
       discountAmount,
@@ -431,6 +505,11 @@ export const bookingService = {
         name: t.name,
         price: t.price,
       })),
+      bundles: reservation.bundles ? reservation.bundles.map((b: any) => ({
+        bundleId: b.bundleId,
+        name: b.name,
+        price: b.price,
+      })) : [],
       totalAmount: reservation.totalAmount,
       discountAmount: reservation.discountAmount,
       finalAmount: reservation.finalAmount,

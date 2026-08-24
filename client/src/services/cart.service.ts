@@ -1,9 +1,17 @@
 import { api } from './api';
 import type { Test } from './catalog.service';
+import type { TestBundle } from './bundle.service';
+
+export interface CartItem {
+  _id: string;
+  type: 'test' | 'bundle';
+  test?: Test;
+  bundle?: TestBundle;
+}
 
 export interface CartResponse {
   success: boolean;
-  data: Test[];
+  data: CartItem[];
 }
 
 export const cartService = {
@@ -12,18 +20,19 @@ export const cartService = {
     return response.data;
   },
 
-  async addToCart(testId: string): Promise<CartResponse> {
-    const response = await api.post<CartResponse>('/cart', { testId });
+  async addToCart(itemId: string, type: 'test' | 'bundle' = 'test'): Promise<CartResponse> {
+    const payload = type === 'test' ? { testId: itemId } : { bundleId: itemId };
+    const response = await api.post<CartResponse>('/cart', payload);
     return response.data;
   },
 
-  async removeFromCart(testId: string): Promise<CartResponse> {
-    const response = await api.delete<CartResponse>(`/cart/${testId}`);
+  async removeFromCart(itemId: string): Promise<CartResponse> {
+    const response = await api.delete<CartResponse>(`/cart/${itemId}`);
     return response.data;
   },
 
-  async syncCart(testIds: string[]): Promise<CartResponse> {
-    const response = await api.post<CartResponse>('/cart/sync', { testIds });
+  async syncCart(items: { type: 'test' | 'bundle'; id: string }[]): Promise<CartResponse> {
+    const response = await api.post<CartResponse>('/cart/sync', { items });
     return response.data;
   },
 
@@ -32,3 +41,4 @@ export const cartService = {
     return response.data;
   },
 };
+

@@ -76,6 +76,7 @@ export const notifyBookingAssigned = async (staffId: string, bookingId: string, 
     try {
       const { emailService } = await import('./email.service.js');
       const testNames = booking ? booking.tests.map((t: any) => t.name) : [];
+      const bundleNames = booking && booking.bundles ? booking.bundles.map((b: any) => b.name) : [];
       const patientPhone = booking && (booking.patientId as any) ? (booking.patientId as any).phone || 'Not provided' : 'Not provided';
       const region = booking?.homeSampling?.region || 'Not specified';
       
@@ -101,7 +102,8 @@ export const notifyBookingAssigned = async (staffId: string, bookingId: string, 
         patientPhone,
         region,
         rawAddress,
-        testNames
+        testNames,
+        bundleNames
       ).catch((err) => {
         console.error('Failed to send booking assignment email to staff:', err);
       });

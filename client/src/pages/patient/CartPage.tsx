@@ -16,7 +16,6 @@ import useAuthStore from '../../store/useAuthStore';
 import { useToast } from '../../components/Toast';
 import { useConfirm } from '../../hooks/useConfirm';
 import Logo from '../../components/Logo';
-import type { Test } from '../../services/catalog.service';
 
 export const CartPage: React.FC = () => {
  
@@ -25,20 +24,26 @@ export const CartPage: React.FC = () => {
   const toast = useToast();
   const { confirm } = useConfirm();
 
-  const subtotal = items.reduce((sum, item) => sum + item.price, 0);
-
-  const handleRemoveItem = async (e: React.MouseEvent, test: Test) => {
-    e.preventDefault();
-    if (test._id) {
-      await removeItem(test._id);
-      toast.success(`Removed "${test.name}" from cart`);
+  const subtotal = items.reduce((sum, item) => {
+    if (item.type === 'test' && item.test) {
+      return sum + item.test.price;
     }
+    if (item.type === 'bundle' && item.bundle) {
+      return sum + item.bundle.price;
+    }
+    return sum;
+  }, 0);
+
+  const handleRemoveItem = async (e: React.MouseEvent, itemId: string, name: string) => {
+    e.preventDefault();
+    await removeItem(itemId);
+    toast.success(`Removed "${name}" from cart`);
   };
 
   const handleClearCart = () => {
     confirm({
       title: 'Clear Shopping Cart',
-      message: 'Are you sure you want to remove all tests from your shopping cart?',
+      message: 'Are you sure you want to remove all items from your shopping cart?',
       variant: 'danger',
       onConfirm: async () => {
         await clearCart();
@@ -132,12 +137,12 @@ export const CartPage: React.FC = () => {
             </div>
             <div>
               <h1 className="text-xl sm:text-2xl font-black text-zinc-100 tracking-tight flex flex-wrap items-center gap-2">
-                <span>Selected Diagnostic Tests</span>
+                <span>Selected Diagnostics</span>
                 <span className="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-0.5 rounded-full font-mono font-bold tracking-wide">
                   {items.length} {items.length === 1 ? 'item' : 'items'}
                 </span>
               </h1>
-              <p className="text-xs text-zinc-450 mt-1 font-medium">Verify biomarkers and tests package before scheduling slot.</p>
+              <p className="text-xs text-zinc-450 mt-1 font-medium">Verify biomarkers and packages before scheduling slot.</p>
             </div>
           </div>
           {items.length > 0 && (
@@ -180,69 +185,94 @@ export const CartPage: React.FC = () => {
             
             {/* Items List (Left 2 columns) */}
             <div className="lg:col-span-2 space-y-4">
-              {items.map((test) => (
-                <div
-                  key={test._id}
-                  className="glassmorphic-card hover:bg-zinc-900/40 rounded-2xl p-5 border border-zinc-800/80 hover:border-emerald-500/20 hover:scale-[1.01] transition-all duration-300 relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-5 group/card"
-                >
-                  {/* Left indicator bar based on type */}
-                  <div className={`absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b ${
-                    test.type === 'lab' ? 'from-blue-500 to-blue-600 shadow-[0_0_10px_rgba(59,130,246,0.3)]' : 'from-purple-500 to-purple-600 shadow-[0_0_10px_rgba(167,139,250,0.3)]'
-                  }`}></div>
+              {items.map((item) => {
+                const isTest = item.type === 'test';
+                const name = isTest ? item.test?.name : item.bundle?.name;
+                const description = isTest ? item.test?.description : item.bundle?.description;
+                const price = isTest ? item.test?.price : item.bundle?.price;
+                const duration = isTest ? item.test?.duration : item.bundle?.duration;
+                const isHomeCollectionAvailable = isTest ? item.test?.isHomeCollectionAvailable : item.bundle?.tests.every(t => t.isHomeCollectionAvailable);
+                const typeLabel = isTest ? (item.test?.type === 'lab' ? 'Lab Test' : 'Radiology') : 'Health Package';
 
-                  <div className="flex items-start gap-4 pl-2">
-                    <div className={`w-11 h-11 rounded-xl bg-zinc-950 border ${
-                      test.type === 'lab' ? 'border-blue-500/10' : 'border-purple-500/10'
-                    } flex items-center justify-center shrink-0 shadow-inner group-hover/card:scale-105 transition-all duration-300`}>
-                      <FlaskConical size={18} className={test.type === 'lab' ? 'text-blue-400' : 'text-purple-400'} />
-                    </div>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[8px] font-extrabold border uppercase tracking-widest ${
-                          test.type === 'lab'
-                            ? 'bg-blue-500/10 border-blue-500/20 text-blue-400'
-                            : 'bg-purple-500/10 border-purple-500/20 text-purple-400'
-                        }`}>
-                          {test.type === 'lab' ? 'Lab Test' : 'Radiology'}
-                        </span>
-                        {test.isHomeCollectionAvailable && (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-widest bg-teal-500/10 border border-teal-500/20 text-teal-400">
-                            <Home size={9} />
-                            Home Sample
+                return (
+                  <div
+                    key={item._id}
+                    className="glassmorphic-card hover:bg-zinc-900/40 rounded-2xl p-5 border border-zinc-800/80 hover:border-emerald-500/20 hover:scale-[1.01] transition-all duration-300 relative overflow-hidden flex flex-col md:flex-row justify-between items-start md:items-center gap-5 group/card"
+                  >
+                    {/* Left indicator bar based on type */}
+                    <div className={`absolute left-0 top-0 bottom-0 w-1 bg-gradient-to-b ${
+                      !isTest ? 'from-emerald-500 to-teal-500 shadow-[0_0_10px_rgba(16,185,129,0.3)]' :
+                      item.test?.type === 'lab' ? 'from-blue-500 to-blue-600 shadow-[0_0_10px_rgba(59,130,246,0.3)]' : 'from-purple-500 to-purple-600 shadow-[0_0_10px_rgba(167,139,250,0.3)]'
+                    }`}></div>
+
+                    <div className="flex items-start gap-4 pl-2">
+                      <div className={`w-11 h-11 rounded-xl bg-zinc-950 border ${
+                        !isTest ? 'border-emerald-500/10' :
+                        item.test?.type === 'lab' ? 'border-blue-500/10' : 'border-purple-500/10'
+                      } flex items-center justify-center shrink-0 shadow-inner group-hover/card:scale-105 transition-all duration-300`}>
+                        <FlaskConical size={18} className={!isTest ? 'text-emerald-400' : item.test?.type === 'lab' ? 'text-blue-400' : 'text-purple-400'} />
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[8px] font-extrabold border uppercase tracking-widest ${
+                            !isTest ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' :
+                            item.test?.type === 'lab'
+                              ? 'bg-blue-500/10 border-blue-500/20 text-blue-400'
+                              : 'bg-purple-500/10 border-purple-500/20 text-purple-400'
+                          }`}>
+                            {typeLabel}
                           </span>
+                          {isHomeCollectionAvailable && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[8px] font-extrabold uppercase tracking-widest bg-teal-500/10 border border-teal-500/20 text-teal-400">
+                              <Home size={9} />
+                              Home Sample
+                            </span>
+                          )}
+                        </div>
+                        
+                        <h3 className="font-extrabold text-zinc-100 text-sm sm:text-base tracking-tight mt-2.5 group-hover/card:text-emerald-450 transition-colors duration-250">
+                          {name}
+                        </h3>
+                        <p className="text-[11px] text-zinc-450 mt-1 max-w-lg leading-relaxed font-medium">
+                          {description}
+                        </p>
+
+                        {!isTest && item.bundle && (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            {item.bundle.tests.map((t) => (
+                              <span key={t._id} className="text-[9px] px-2 py-0.5 bg-zinc-950/60 border border-zinc-850/80 rounded text-zinc-400 font-medium">
+                                {t.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        
+                        {duration && (
+                          <div className="flex items-center gap-2 mt-3.5 text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
+                            <Clock size={11} className="text-zinc-400" />
+                            <span>Duration: <strong className="text-zinc-400 font-mono font-extrabold">{duration}</strong></span>
+                          </div>
                         )}
                       </div>
-                      
-                      <h3 className="font-extrabold text-zinc-100 text-sm sm:text-base tracking-tight mt-2.5 group-hover/card:text-emerald-450 transition-colors duration-250">
-                        {test.name}
-                      </h3>
-                      <p className="text-[11px] text-zinc-450 mt-1 max-w-lg leading-relaxed font-medium">
-                        {test.description}
-                      </p>
-                      
-                      <div className="flex items-center gap-2 mt-3.5 text-[10px] text-zinc-500 font-bold uppercase tracking-wider">
-                        <Clock size={11} className="text-zinc-400" />
-                        <span>Duration: <strong className="text-zinc-400 font-mono font-extrabold">{test.duration}</strong></span>
-                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex md:flex-col items-center md:items-end justify-between w-full md:w-auto shrink-0 border-t border-zinc-900 md:border-t-0 pt-3.5 md:pt-0 gap-3 md:pl-6 pl-2">
-                    <div>
-                      <span className="text-[10px] text-zinc-500 block font-bold uppercase tracking-wider md:text-right">Price</span>
-                      <span className="text-lg font-black text-emerald-400 tracking-tight font-mono">${test.price.toFixed(2)}</span>
+                    <div className="flex md:flex-col items-center md:items-end justify-between w-full md:w-auto shrink-0 border-t border-zinc-900 md:border-t-0 pt-3.5 md:pt-0 gap-3 md:pl-6 pl-2">
+                      <div>
+                        <span className="text-[10px] text-zinc-500 block font-bold uppercase tracking-wider md:text-right">Price</span>
+                        <span className="text-lg font-black text-emerald-400 tracking-tight font-mono">${price?.toFixed(2)}</span>
+                      </div>
+                      <button
+                        onClick={(e) => handleRemoveItem(e, item._id, name || '')}
+                        className="p-2.5 rounded-xl border border-zinc-800/60 bg-zinc-950/40 text-zinc-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/5 transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-bold shadow-sm"
+                        title="Remove item"
+                      >
+                        <Trash2 size={13} />
+                        <span className="md:hidden">Remove</span>
+                      </button>
                     </div>
-                    <button
-                      onClick={(e) => handleRemoveItem(e, test)}
-                      className="p-2.5 rounded-xl border border-zinc-800/60 bg-zinc-950/40 text-zinc-400 hover:text-red-400 hover:border-red-500/20 hover:bg-red-500/5 transition-all cursor-pointer flex items-center justify-center gap-1.5 text-xs font-bold shadow-sm"
-                      title="Remove test"
-                    >
-                      <Trash2 size={13} />
-                      <span className="md:hidden">Remove</span>
-                    </button>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               <div className="pt-2">
                 <Link
@@ -250,7 +280,7 @@ export const CartPage: React.FC = () => {
                   className="inline-flex items-center gap-2 text-xs font-bold text-emerald-450 hover:text-emerald-350 transition-colors uppercase tracking-widest"
                 >
                   <ArrowLeft size={13} />
-                  <span>Add more tests to cart</span>
+                  <span>Add more to cart</span>
                 </Link>
               </div>
             </div>
@@ -263,26 +293,30 @@ export const CartPage: React.FC = () => {
                   <span>Cart Summary</span>
                 </h3>
 
-                {/* Test items list matching checkout page summary design */}
                 <div className="space-y-3 max-h-56 overflow-y-auto pr-1 [&::-webkit-scrollbar]:w-1 [&::-webkit-scrollbar-thumb]:bg-zinc-800 [&::-webkit-scrollbar-thumb]:rounded-full">
-                  {items.map((test) => (
-                    <div key={test._id} className="flex justify-between items-start gap-4">
-                      <div className="space-y-0.5">
-                        <span className="text-xs font-bold text-zinc-250 line-clamp-1">{test.name}</span>
-                        <span className="text-[9px] text-zinc-500 uppercase font-semibold">
-                          {test.type === 'lab' ? 'Lab Test' : 'Radiology'}
-                        </span>
+                  {items.map((item) => {
+                    const isTest = item.type === 'test';
+                    const name = isTest ? item.test?.name : item.bundle?.name;
+                    const price = isTest ? item.test?.price : item.bundle?.price;
+                    const label = isTest ? (item.test?.type === 'lab' ? 'Lab Test' : 'Radiology') : 'Package';
+                    return (
+                      <div key={item._id} className="flex justify-between items-start gap-4">
+                        <div className="space-y-0.5">
+                          <span className="text-xs font-bold text-zinc-250 line-clamp-1">{name}</span>
+                          <span className="text-[9px] text-zinc-500 uppercase font-semibold">
+                            {label}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <strong className="text-xs text-zinc-300 font-extrabold">
+                            ${price?.toFixed(2)}
+                          </strong>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <strong className="text-xs text-zinc-300 font-extrabold">
-                          ${test.price.toFixed(2)}
-                        </strong>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 
-                {/* Calculations container matching checkout summary exactly */}
                 <div className="border-t border-zinc-800/60 pt-4 space-y-3">
                   <div className="flex justify-between text-xs text-zinc-500">
                     <span>Subtotal</span>

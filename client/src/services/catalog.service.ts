@@ -60,6 +60,7 @@ export const catalogService = {
     categoryId?: string;
     type?: string;
     search?: string;
+    status?: string;
   }): Promise<GetTestsResponse> {
     const response = await api.get('/tests', { params });
     return response.data;

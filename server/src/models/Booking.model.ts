@@ -6,6 +6,12 @@ export interface IBookingTest {
   price: number;
 }
 
+export interface IBookingBundle {
+  bundleId: mongoose.Types.ObjectId;
+  name: string;
+  price: number;
+}
+
 export interface IBookingGoogleCalendar {
   patientEventId?: string | null;
   staffEventId?: string | null;
@@ -29,6 +35,7 @@ export interface IBooking extends Document {
   patientId: mongoose.Types.ObjectId;
   forMemberId?: mongoose.Types.ObjectId | null;
   tests: IBookingTest[];
+  bundles: IBookingBundle[];
   status: 'pending_payment' | 'scheduled' | 'sample_collected' | 'in_lab' | 'report_ready' | 'completed' | 'cancelled' | 'pending_manual_assignment';
   totalAmount: number;
   discountAmount: number;
@@ -46,6 +53,12 @@ export interface IBooking extends Document {
 
 const BookingTestSchema = new Schema({
   testId: { type: Schema.Types.ObjectId, ref: 'Test', required: true },
+  name: { type: String, required: true, trim: true },
+  price: { type: Number, required: true, min: 0 },
+});
+
+const BookingBundleSchema = new Schema({
+  bundleId: { type: Schema.Types.ObjectId, ref: 'TestBundle', required: true },
   name: { type: String, required: true, trim: true },
   price: { type: Number, required: true, min: 0 },
 });
@@ -80,6 +93,10 @@ const BookingSchema: Schema = new Schema(
         'Booking must contain at least one test',
       ],
       required: true,
+    },
+    bundles: {
+      type: [BookingBundleSchema],
+      default: [],
     },
     status: {
       type: String,

@@ -53,7 +53,8 @@ export const validateCouponSchema = z.object({
 
 export const createBookingSchema = z.object({
   forMemberId: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid family member ID').nullable().optional(),
-  tests: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid test ID')).min(1, 'Booking must contain at least one test'),
+  tests: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid test ID')).optional(),
+  bundles: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid bundle ID')).optional(),
   couponCode: z.string().nullable().optional(),
   homeSampling: z.object({
     requested: z.boolean(),
@@ -67,6 +68,13 @@ export const createBookingSchema = z.object({
     country: z.string().optional(),
   }).optional(),
   notes: z.string().optional(),
+}).refine((data) => {
+  const hasTests = data.tests && data.tests.length > 0;
+  const hasBundles = data.bundles && data.bundles.length > 0;
+  return hasTests || hasBundles;
+}, {
+  message: 'Booking must contain at least one test or bundle',
+  path: ['tests'],
 });
 
 export const updateBookingStatusSchema = z.object({
@@ -190,3 +198,17 @@ export const confirmTopUpSchema = z.object({
 export const editBookingSchema = z.object({
   tests: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid test ID')).min(1, 'Booking must contain at least one test'),
 });
+
+export const createBundleSchema = z.object({
+  name: z.string().min(2, 'Bundle name must be at least 2 characters long').max(100, 'Bundle name must not exceed 100 characters'),
+  description: z.string().min(5, 'Description must be at least 5 characters long'),
+  tests: z.array(z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid test ID')).min(1, 'Bundle must contain at least one test'),
+  price: z.number().min(0, 'Price must be a positive number'),
+  duration: z.string().optional(),
+  isHomeCollectionAvailable: z.boolean().optional(),
+});
+
+export const updateBundleSchema = createBundleSchema.partial().extend({
+  isActive: z.boolean().optional(),
+});
+

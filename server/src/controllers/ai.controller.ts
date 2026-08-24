@@ -6,6 +6,10 @@ import ChatSession from '../models/ChatSession.model.js';
 import { aiAssistantService } from '../services/aiAssistant.service.js';
 import { appendMedicalDisclaimer, MEDICAL_DISCLAIMER } from '../utils/medicalDisclaimer.js';
 import logger from '../utils/logger.js';
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { env } from '../config/env.js';
+import Test from '../models/Test.model.js';
+
 
 export const chatWithAssistant = asyncHandler(async (req: Request, res: Response): Promise<void> => {
   if (!req.user) {
@@ -504,3 +508,98 @@ export const getGeneralChatHistory = asyncHandler(async (req: Request, res: Resp
     },
   });
 });
+
+export const parsePrescription = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.file) {
+    res.status(400).json({ success: false, message: 'No prescription file uploaded' });
+    return;
+  }
+
+  try {
+    // 1. Fetch active tests from DB
+    const activeTests = await Test.find({ isActive: true }).select('_id name description price');
+    const candidates = activeTests.map((t) => ({
+      id: t._id.toString(),
+      name: t.name,
+      description: t.description || '',
+      price: t.price,
+    }));
+
+    // 2. Prepare file buffer for Gemini inlineData
+    const filePart = {
+      inlineData: {
+        data: req.file.buffer.toString('base64'),
+        mimeType: req.file.mimetype,
+      },
+    };
+
+    // 3. Prompt Gemini to match candidates and do OCR
+    const genAI = new GoogleGenerativeAI(env.GEMINI_API_KEY || '');
+    const model = genAI.getGenerativeModel({ model: 'gemini-3.6-flash' });
+
+    const prompt = `You are LabLink AI, an expert medical diagnostics matching assistant.
+Analyze the attached file. Your primary job is to parse medical prescriptions (which may be handwritten notes, doctor slips, or clinical lab orders).
+
+You MUST check if the uploaded document is a valid medical prescription (e.g. contains clinical diagnostic requests, lab orders, doctor's details/signature, patient info, or lists of medicines/tests). If it is not a prescription (e.g. it is a blank page, a picture of a cat, a random receipt, invoice, book page, driving license, or passport), set "isPrescription" to false, leave "prescribedTests" empty, and return a helpful message in "matchStats.message" explaining why this document is not accepted.
+
+Here is our catalog of available diagnostic tests:
+${JSON.stringify(candidates, null, 2)}
+
+Perform the following tasks:
+1. Validate if the document is a prescription. Set "isPrescription" to true or false.
+2. Extract all handwritten or printed text detected in the prescription.
+3. Identify the specific laboratory tests prescribed by the clinician.
+4. Match each identified test to the closest item in our diagnostic test catalog. If a test on the prescription has no reasonable match in our catalog, return the match as null.
+5. Calculate these matching statistics:
+   - totalPrescribed: The total count of distinct diagnostic tests prescribed.
+   - totalFound: The count of those tests successfully matched to our catalog.
+   - message: A friendly summary message, e.g. "We have 2 out of 3 tests from your prescription available in our catalog."
+
+Return the response ONLY as a JSON object matching this schema:
+{
+  "isPrescription": boolean,
+  "extractedText": "full plain text extracted from the prescription",
+  "prescribedTests": [
+    {
+      "prescribedName": "Name of test as written on the prescription",
+      "matchedTestId": "catalog ID string of matching test, or null if not found",
+      "matchedName": "catalog test name, or null",
+      "price": number or null,
+      "confidence": "High" | "Medium" | "Low" | null,
+      "reason": "short explanation of why it matched, or why no match was found"
+    }
+  ],
+  "matchStats": {
+    "totalPrescribed": 3,
+    "totalFound": 2,
+    "message": "We have 2 out of 3 tests from your prescription available in our catalog."
+  }
+}
+
+Do not include any markdown format tags like \`\`\`json or backticks in the response. Return raw JSON.`;
+
+    const response = await model.generateContent({
+      contents: [
+        { role: 'user', parts: [filePart, { text: prompt }] }
+      ],
+      generationConfig: {
+        responseMimeType: 'application/json'
+      }
+    });
+
+    const textResult = response.response.text();
+    const data = JSON.parse(textResult);
+
+    res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error: any) {
+    logger.error('Error parsing prescription via Gemini:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to process prescription. ' + (error.message || ''),
+    });
+  }
+});
+

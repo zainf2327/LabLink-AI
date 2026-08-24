@@ -16,6 +16,11 @@ export interface IReservation extends Document {
     name: string;
     price: number;
   }[];
+  bundles?: {
+    bundleId: mongoose.Types.ObjectId;
+    name: string;
+    price: number;
+  }[];
   couponId: mongoose.Types.ObjectId | null;
   notes: string;
   streetAddress: string;
@@ -51,6 +56,13 @@ const ReservationSchema: Schema = new Schema(
     tests: [
       {
         testId: { type: Schema.Types.ObjectId, ref: 'Test', required: true },
+        name: { type: String, required: true },
+        price: { type: Number, required: true },
+      },
+    ],
+    bundles: [
+      {
+        bundleId: { type: Schema.Types.ObjectId, ref: 'TestBundle', required: true },
         name: { type: String, required: true },
         price: { type: Number, required: true },
       },

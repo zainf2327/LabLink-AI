@@ -115,7 +115,15 @@ const CheckoutForm: React.FC = () => {
   const isResumingReservation = !!existingReservation;
   const subtotal = isResumingReservation
     ? existingReservation.totalAmount
-    : items.reduce((sum, item) => sum + item.price, 0);
+    : items.reduce((sum, item) => {
+        if (item.type === 'test' && item.test) {
+          return sum + item.test.price;
+        }
+        if (item.type === 'bundle' && item.bundle) {
+          return sum + item.bundle.price;
+        }
+        return sum;
+      }, 0);
   const subDiscountPercent = activeSubscription?.planSnapshot?.testDiscountPercent || 0;
   const subDiscount = isResumingReservation
     ? existingReservation.discountAmount
@@ -394,9 +402,18 @@ const CheckoutForm: React.FC = () => {
     e.preventDefault();
 
     if (requestHomeSampling) {
-      const unavailableTest = items.find((item) => !item.isHomeCollectionAvailable);
+      const unavailableTest = items.find((item) => {
+        if (item.type === 'test' && item.test) {
+          return !item.test.isHomeCollectionAvailable;
+        }
+        if (item.type === 'bundle' && item.bundle) {
+          return item.bundle.isHomeCollectionAvailable === false || !item.bundle.tests.every((t: { isHomeCollectionAvailable: boolean }) => t.isHomeCollectionAvailable);
+        }
+        return false;
+      });
       if (unavailableTest) {
-        toast.error(`Home collection is not available for test: "${unavailableTest.name}"`);
+        const name = unavailableTest.type === 'test' ? unavailableTest.test?.name : unavailableTest.bundle?.name;
+        toast.error(`Home collection is not available for test/package: "${name}"`);
         return;
       }
 
@@ -426,7 +443,8 @@ const CheckoutForm: React.FC = () => {
       if (requestHomeSampling) {
         const reservationRes = await reservationService.createReservation({
           forMemberId: selectedMemberId || null,
-          tests: items.map((t) => t._id || ''),
+          tests: items.filter((item) => item.type === 'test').map((item) => item.test?._id || ''),
+          bundles: items.filter((item) => item.type === 'bundle').map((item) => item.bundle?._id || ''),
           couponCode: appliedCoupon ? couponCode : null,
           region,
           streetAddress,
@@ -468,7 +486,8 @@ const CheckoutForm: React.FC = () => {
       } else {
         const bookingRes = await bookingService.createBooking({
           forMemberId: selectedMemberId || null,
-          tests: items.map((t) => t._id || ''),
+          tests: items.filter((item) => item.type === 'test').map((item) => item.test?._id || ''),
+          bundles: items.filter((item) => item.type === 'bundle').map((item) => item.bundle?._id || ''),
           couponCode: appliedCoupon ? couponCode : null,
           homeSampling: {
             requested: false,
@@ -1051,30 +1070,36 @@ const CheckoutForm: React.FC = () => {
                   </div>
                 ))
               ) : (
-                items.map((test) => (
-                  <div key={test._id} className="flex justify-between items-start gap-4">
-                    <div className="space-y-0.5">
-                      <span className="text-sm font-bold text-zinc-200 line-clamp-1">{test.name}</span>
-                      <span className="text-[10px] text-zinc-500 uppercase font-semibold">
-                        {test.type === 'lab' ? 'Lab Test' : 'Radiology'}
-                      </span>
+                items.map((item) => {
+                  const isTest = item.type === 'test';
+                  const name = isTest ? item.test?.name : item.bundle?.name;
+                  const price = isTest ? item.test?.price : item.bundle?.price;
+                  const label = isTest ? (item.test?.type === 'lab' ? 'Lab Test' : 'Radiology') : 'Health Package';
+                  return (
+                    <div key={item._id} className="flex justify-between items-start gap-4">
+                      <div className="space-y-0.5">
+                        <span className="text-sm font-bold text-zinc-200 line-clamp-1">{name}</span>
+                        <span className="text-[10px] text-zinc-500 uppercase font-semibold">
+                          {label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <strong className="text-sm text-zinc-300 font-extrabold">
+                          ${price?.toFixed(2)}
+                        </strong>
+                        {(step === 'details' || step === 'slots') && (
+                          <button
+                            onClick={() => removeItem(item._id || '')}
+                            className="text-zinc-600 hover:text-red-400 transition-colors cursor-pointer"
+                            title="Remove item"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <strong className="text-sm text-zinc-300 font-extrabold">
-                        ${test.price.toFixed(2)}
-                      </strong>
-                      {(step === 'details' || step === 'slots') && (
-                        <button
-                          onClick={() => removeItem(test._id || '')}
-                          className="text-zinc-600 hover:text-red-400 transition-colors cursor-pointer"
-                          title="Remove test"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
 

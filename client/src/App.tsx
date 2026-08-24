@@ -16,7 +16,9 @@ import { CartPage } from './pages/patient/CartPage';
 import { MembershipPage } from './pages/patient/MembershipPage';
 import AiAssistant from './pages/patient/AiAssistant';
 import { GeneralAiAssistant } from './pages/patient/GeneralAiAssistant';
+import { PrescriptionUpload } from './pages/patient/PrescriptionUpload';
 import StaffDashboard from './pages/staff/Dashboard';
+import { UploadReport } from './pages/staff/UploadReport';
 import AdminDashboard from './pages/admin/Dashboard';
 import ProfileSettings from './pages/ProfileSettings';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -120,6 +122,14 @@ export const App: React.FC = () => {
             </ProtectedRoute>
           }
         />
+        <Route
+          path="/patient/prescription"
+          element={
+            <ProtectedRoute allowedRoles={['patient']}>
+              <PrescriptionUpload />
+            </ProtectedRoute>
+          }
+        />
 
         {/* Protected Staff Routes */}
         <Route
@@ -135,6 +145,14 @@ export const App: React.FC = () => {
           element={
             <ProtectedRoute allowedRoles={['staff']}>
               <StaffDashboard defaultTab="all_bookings" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/staff/upload-report/:bookingId"
+          element={
+            <ProtectedRoute allowedRoles={['staff']}>
+              <UploadReport />
             </ProtectedRoute>
           }
         />
@@ -201,6 +219,14 @@ export const App: React.FC = () => {
           element={
             <ProtectedRoute allowedRoles={['admin']}>
               <AdminDashboard defaultTab="coupons" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin/bundles"
+          element={
+            <ProtectedRoute allowedRoles={['admin']}>
+              <AdminDashboard defaultTab="bundles" />
             </ProtectedRoute>
           }
         />

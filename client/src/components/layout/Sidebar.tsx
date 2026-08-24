@@ -13,6 +13,7 @@ import {
   X,
   Bot,
   Ticket,
+  Package,
 } from 'lucide-react';
 import useAuthStore from '../../store/useAuthStore';
 import Logo from '../Logo';
@@ -21,7 +22,7 @@ import Logo from '../Logo';
 const NAV_ITEMS = {
   patient: [
     { label: 'Dashboard', icon: LayoutDashboard, to: '/patient/dashboard' },
-    { label: 'AI Assistant', icon: Bot, to: '/patient/ai-assistant' },
+    { label: 'LabLink AI', icon: Bot, to: '/patient/ai-assistant' },
     { label: 'Book a Test', icon: FlaskConical, to: '/tests' },
     { label: 'Wallet', icon: Wallet, to: '/patient/wallet' },
     { label: 'Membership', icon: Shield, to: '/patient/membership' },
@@ -35,6 +36,7 @@ const NAV_ITEMS = {
     { label: 'Bookings', icon: ClipboardList, to: '/admin/bookings' },
     { label: 'Test Catalog', icon: FlaskConical, to: '/admin/tests' },
     { label: 'Test Categories', icon: Settings, to: '/admin/categories' },
+    { label: 'Test Bundles', icon: Package, to: '/admin/bundles' },
     { label: 'Subscriptions', icon: Shield, to: '/admin/subscriptions' },
     { label: 'Regions', icon: MapPin, to: '/admin/regions' },
     { label: 'Staff Management', icon: UserPlus, to: '/admin/staff' },

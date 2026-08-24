@@ -1008,7 +1008,9 @@ export const PatientDashboard: React.FC = () => {
                               </button>
                             </div>
                             <span className="text-sm font-bold text-slate-700">
-                              {booking.tests.map((t) => t.name).join(', ')}
+                              {booking.bundles && booking.bundles.length > 0
+                                ? booking.bundles.map((b) => b.name).join(', ')
+                                : booking.tests.map((t) => t.name).join(', ')}
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-400">

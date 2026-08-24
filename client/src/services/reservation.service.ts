@@ -44,7 +44,8 @@ export const reservationService = {
 
   async createReservation(data: {
     forMemberId?: string | null;
-    tests: string[];
+    tests?: string[];
+    bundles?: string[];
     couponCode?: string | null;
     region: string;
     streetAddress: string;

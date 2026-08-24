@@ -2,25 +2,50 @@ import { Request, Response } from 'express';
 import asyncHandler from '../utils/asyncHandler.js';
 import Cart from '../models/Cart.model.js';
 import Test from '../models/Test.model.js';
+import TestBundle from '../models/TestBundle.model.js';
 import logger from '../utils/logger.js';
 
 /**
- * Helper to return cart items as a clean list of populated Test objects
+ * Helper to return cart items as a clean list of populated Test and TestBundle objects
  */
 const getPopulatedCartItems = async (userId: string) => {
-  const cart = await Cart.findOne({ userId }).populate({
-    path: 'items.testId',
-    model: 'Test',
-  });
+  const cart = await Cart.findOne({ userId })
+    .populate({
+      path: 'items.testId',
+      model: 'Test',
+    })
+    .populate({
+      path: 'items.bundleId',
+      model: 'TestBundle',
+      populate: {
+        path: 'tests',
+        model: 'Test',
+      },
+    });
 
   if (!cart) {
     return [];
   }
 
-  // Filter out any null/undefined references if a test was deleted in the catalog
+  // Map each cart item explicitly returning { _id, type: 'test'|'bundle', test?: ..., bundle?: ... }
   return cart.items
-    .map((item: any) => item.testId)
-    .filter((test: any) => test !== null && test !== undefined);
+    .map((item: any) => {
+      if (item.type === 'test' && item.testId) {
+        return {
+          _id: item._id,
+          type: 'test',
+          test: item.testId,
+        };
+      } else if (item.type === 'bundle' && item.bundleId) {
+        return {
+          _id: item._id,
+          type: 'bundle',
+          bundle: item.bundleId,
+        };
+      }
+      return null;
+    })
+    .filter((item: any) => item !== null);
 };
 
 export const getCart = asyncHandler(async (req: Request, res: Response): Promise<void> => {
@@ -42,17 +67,27 @@ export const addToCart = asyncHandler(async (req: Request, res: Response): Promi
     return;
   }
 
-  const { testId } = req.body;
-  if (!testId) {
-    res.status(400).json({ success: false, message: 'testId is required' });
+  const { testId, bundleId } = req.body;
+  if (!testId && !bundleId) {
+    res.status(400).json({ success: false, message: 'testId or bundleId is required' });
     return;
   }
 
-  // Verify the test exists
-  const testExists = await Test.findById(testId);
-  if (!testExists) {
-    res.status(404).json({ success: false, message: 'Test not found' });
-    return;
+  const type = bundleId ? 'bundle' : 'test';
+  const id = bundleId || testId;
+
+  if (type === 'test') {
+    const testExists = await Test.findById(id);
+    if (!testExists) {
+      res.status(404).json({ success: false, message: 'Test not found' });
+      return;
+    }
+  } else {
+    const bundleExists = await TestBundle.findById(id);
+    if (!bundleExists) {
+      res.status(404).json({ success: false, message: 'Test bundle not found' });
+      return;
+    }
   }
 
   let cart = await Cart.findOneAndUpdate(
@@ -62,9 +97,22 @@ export const addToCart = asyncHandler(async (req: Request, res: Response): Promi
   );
 
   // Deduplicate
-  const exists = cart.items.some((item) => item.testId.toString() === testId);
+  const exists = cart.items.some((item) => {
+    if (type === 'test' && item.type === 'test' && item.testId) {
+      return item.testId.toString() === id;
+    }
+    if (type === 'bundle' && item.type === 'bundle' && item.bundleId) {
+      return item.bundleId.toString() === id;
+    }
+    return false;
+  });
+
   if (!exists) {
-    cart.items.push({ testId: testId as any });
+    if (type === 'test') {
+      cart.items.push({ testId: id as any, type: 'test' });
+    } else {
+      cart.items.push({ bundleId: id as any, type: 'bundle' });
+    }
     await cart.save();
   }
 
@@ -81,15 +129,23 @@ export const removeFromCart = asyncHandler(async (req: Request, res: Response): 
     return;
   }
 
-  const { testId } = req.params;
+  const { testId } = req.params; // acts as generic item ID (either testId or bundleId)
   if (!testId) {
-    res.status(400).json({ success: false, message: 'testId is required' });
+    res.status(400).json({ success: false, message: 'ID is required' });
     return;
   }
 
   const cart = await Cart.findOne({ userId: req.user.id });
   if (cart) {
-    cart.items = cart.items.filter((item) => item.testId.toString() !== testId);
+    cart.items = cart.items.filter((item) => {
+      if (item.type === 'test' && item.testId) {
+        return item.testId.toString() !== testId;
+      }
+      if (item.type === 'bundle' && item.bundleId) {
+        return item.bundleId.toString() !== testId;
+      }
+      return true;
+    });
     await cart.save();
   }
 
@@ -106,10 +162,17 @@ export const syncCart = asyncHandler(async (req: Request, res: Response): Promis
     return;
   }
 
-  const { testIds } = req.body; // Array of test ID strings from the guest/local cart
-  if (!Array.isArray(testIds)) {
-    res.status(400).json({ success: false, message: 'testIds must be an array' });
-    return;
+  const { testIds, items: syncItems } = req.body;
+
+  const itemsToSync: { type: 'test' | 'bundle'; id: string }[] = [];
+  if (Array.isArray(syncItems)) {
+    itemsToSync.push(...syncItems);
+  } else if (Array.isArray(testIds)) {
+    for (const testId of testIds) {
+      if (typeof testId === 'string') {
+        itemsToSync.push({ type: 'test', id: testId });
+      }
+    }
   }
 
   let cart = await Cart.findOneAndUpdate(
@@ -118,17 +181,29 @@ export const syncCart = asyncHandler(async (req: Request, res: Response): Promis
     { upsert: true, returnDocument: 'after' }
   );
 
-  // Collect existing test IDs in database cart
-  const existingTestIds = new Set(cart.items.map((item) => item.testId.toString()));
+  for (const itemToSync of itemsToSync) {
+    const { type, id } = itemToSync;
+    const exists = cart.items.some((item) => {
+      if (type === 'test' && item.type === 'test' && item.testId) {
+        return item.testId.toString() === id;
+      }
+      if (type === 'bundle' && item.type === 'bundle' && item.bundleId) {
+        return item.bundleId.toString() === id;
+      }
+      return false;
+    });
 
-  // Add any new test IDs from guest cart
-  for (const testId of testIds) {
-    if (typeof testId === 'string' && !existingTestIds.has(testId)) {
-      // Verify test exists before adding
-      const testExists = await Test.findById(testId);
-      if (testExists) {
-        cart.items.push({ testId: testId as any });
-        existingTestIds.add(testId);
+    if (!exists) {
+      if (type === 'test') {
+        const testExists = await Test.findById(id);
+        if (testExists) {
+          cart.items.push({ testId: id as any, type: 'test' });
+        }
+      } else if (type === 'bundle') {
+        const bundleExists = await TestBundle.findById(id);
+        if (bundleExists) {
+          cart.items.push({ bundleId: id as any, type: 'bundle' });
+        }
       }
     }
   }
@@ -159,3 +234,4 @@ export const clearCart = asyncHandler(async (req: Request, res: Response): Promi
     data: [],
   });
 });
+

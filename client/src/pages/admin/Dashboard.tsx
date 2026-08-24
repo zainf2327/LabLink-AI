@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { catalogService } from '../../services/catalog.service';
+import { bundleService } from '../../services/bundle.service';
+import type { TestBundle } from '../../services/bundle.service';
 import { useSearchParams } from 'react-router-dom';
 import type { Category, Test } from '../../services/catalog.service';
 import { analyticsService } from '../../services/analytics.service';
@@ -89,16 +91,18 @@ const CustomTooltip = ({ active, payload, label }: any) => {
   return null;
 };
 
-export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | 'tests' | 'categories' | 'subscriptions' | 'regions' | 'staff' | 'coupons' }> = ({
+export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | 'tests' | 'categories' | 'subscriptions' | 'regions' | 'staff' | 'coupons' | 'bundles' }> = ({
   defaultTab = 'overview',
 }) => {
   const [searchParams] = useSearchParams();
   const tabParam = searchParams.get('tab');
   const searchParam = searchParams.get('search');
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'bookings' | 'tests' | 'categories' | 'subscriptions' | 'regions' | 'staff' | 'coupons'>(
+  const [activeTab, setActiveTab] = useState<'overview' | 'bookings' | 'tests' | 'categories' | 'subscriptions' | 'regions' | 'staff' | 'coupons' | 'bundles'>(
     (tabParam as any) || defaultTab
   );
+
+  const nowTime = Date.now();
 
   useEffect(() => {
     if (tabParam) {
@@ -123,6 +127,22 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
     expiresAt: '',
     isActive: true,
   });
+
+  const [bundles, setBundles] = useState<TestBundle[]>([]);
+  const [isBundleModalOpen, setIsBundleModalOpen] = useState(false);
+  const [editingBundle, setEditingBundle] = useState<TestBundle | null>(null);
+  const [bundleForm, setBundleForm] = useState({
+    name: '',
+    description: '',
+    price: 0,
+    tests: [] as string[],
+    duration: '24 hours',
+    isHomeCollectionAvailable: true,
+    isActive: true,
+  });
+  const [bundleSearchQuery, setBundleSearchQuery] = useState('');
+  const [allActiveTests, setAllActiveTests] = useState<Test[]>([]);
+
   const [tests, setTests] = useState<Test[]>([]);
   const [testsCount, setTestsCount] = useState(0);
   const [testPage, setTestPage] = useState(1);
@@ -578,6 +598,22 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
     }
   }, []);
 
+  // Fetch Bundles
+  const fetchBundles = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await bundleService.getBundles();
+      if (res.success && res.bundles) {
+        setBundles(res.bundles);
+      }
+    } catch (err: any) {
+      console.error('Error fetching test bundles:', err);
+      displayError(err.response?.data?.message || 'Failed to load test bundles');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   // Fetch all active regions (for region selection)
   const fetchAllActiveRegions = async () => {
     try {
@@ -747,8 +783,15 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
       fetchAllActiveRegions();
     } else if (activeTab === 'coupons') {
       fetchCoupons();
+    } else if (activeTab === 'bundles') {
+      fetchBundles();
+      catalogService.getTests({ limit: 1000, status: 'active' }).then((res) => {
+        if (res.success && res.tests) {
+          setAllActiveTests(res.tests);
+        }
+      }).catch((err) => console.error('Error pre-fetching active tests for bundles:', err));
     }
-  }, [activeTab, testPage, dateRangePreset, bookingPage, bookingStatusFilter, bookingTypeFilter, bookingDateFilter, bookingSearchQuery, adminSubPage, regionPage, regionSearchQuery, regionStatusFilter, staffPage, fetchTests, fetchSubPlans, fetchAdminSubscriptions, fetchRegions, fetchStaff, fetchCoupons]);
+  }, [activeTab, testPage, dateRangePreset, bookingPage, bookingStatusFilter, bookingTypeFilter, bookingDateFilter, bookingSearchQuery, adminSubPage, regionPage, regionSearchQuery, regionStatusFilter, staffPage, fetchTests, fetchSubPlans, fetchAdminSubscriptions, fetchRegions, fetchStaff, fetchCoupons, fetchBundles]);
 
   // Create or Update Category
   const handleCategorySubmit = async (e: React.FormEvent) => {
@@ -973,6 +1016,89 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
       isActive: true,
     });
     setIsTestModalOpen(true);
+  };
+
+  // Create or Update Test Bundle
+  const handleBundleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bundleForm.name.trim() || !bundleForm.description.trim() || bundleForm.price < 0 || bundleForm.tests.length === 0) {
+      displayError('Please fill out all required fields and select at least one test.');
+      return;
+    }
+
+    try {
+      if (editingBundle && editingBundle._id) {
+        await bundleService.updateBundle(editingBundle._id, bundleForm);
+        displaySuccess('Test bundle updated successfully');
+      } else {
+        await bundleService.createBundle(bundleForm);
+        displaySuccess('Test bundle created successfully');
+      }
+      setIsBundleModalOpen(false);
+      setEditingBundle(null);
+      fetchBundles();
+    } catch (err: any) {
+      displayError(err.response?.data?.message || 'Error saving test bundle');
+    }
+  };
+
+  // Soft Deactivate Bundle
+  const handleBundleDeactivate = (id: string) => {
+    confirm({
+      title: 'Deactivate Test Bundle',
+      message: 'Are you sure you want to deactivate this test bundle? It will be hidden from patients.',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          await bundleService.deactivateBundle(id);
+          displaySuccess('Test bundle deactivated successfully');
+          fetchBundles();
+        } catch (err: any) {
+          displayError(err.response?.data?.message || 'Error deactivating test bundle');
+        }
+      },
+    });
+  };
+
+  const handleToggleBundleStatus = async (bundle: TestBundle) => {
+    try {
+      const updatedStatus = !bundle.isActive;
+      await bundleService.updateBundle(bundle._id, { isActive: updatedStatus });
+      displaySuccess(`Test bundle ${updatedStatus ? 'activated' : 'deactivated'} successfully`);
+      fetchBundles();
+    } catch (err: any) {
+      displayError(err.response?.data?.message || 'Error toggling bundle status');
+    }
+  };
+
+  const openEditBundle = (bundle: TestBundle) => {
+    setEditingBundle(bundle);
+    setBundleForm({
+      name: bundle.name,
+      description: bundle.description,
+      price: bundle.price,
+      tests: bundle.tests.map((t) => t._id || ''),
+      duration: bundle.duration,
+      isHomeCollectionAvailable: bundle.isHomeCollectionAvailable !== false,
+      isActive: bundle.isActive !== false,
+    });
+    setBundleSearchQuery('');
+    setIsBundleModalOpen(true);
+  };
+
+  const openAddBundle = () => {
+    setEditingBundle(null);
+    setBundleForm({
+      name: '',
+      description: '',
+      price: 0,
+      tests: [],
+      duration: '24 hours',
+      isHomeCollectionAvailable: true,
+      isActive: true,
+    });
+    setBundleSearchQuery('');
+    setIsBundleModalOpen(true);
   };
 
   // Staff Assignment handles
@@ -3098,7 +3224,7 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
                         </thead>
                         <tbody>
                           {coupons.map((coupon) => {
-                            const isExpired = coupon.expiresAt ? new Date(coupon.expiresAt).getTime() < Date.now() : false;
+                            const isExpired = coupon.expiresAt ? new Date(coupon.expiresAt).getTime() < nowTime : false;
                             return (
                               <tr key={coupon._id} className="border-b border-zinc-850/50 hover:bg-zinc-900/30 transition-colors">
                                 <td className="py-3.5 px-4 font-mono font-bold text-zinc-200">
@@ -3250,7 +3376,7 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
                     {/* Mobile Card View */}
                     <div className="md:hidden space-y-3">
                       {coupons.map((coupon) => {
-                        const isExpired = coupon.expiresAt ? new Date(coupon.expiresAt).getTime() < Date.now() : false;
+                        const isExpired = coupon.expiresAt ? new Date(coupon.expiresAt).getTime() < nowTime : false;
                         return (
                           <div key={coupon._id} className="p-4 bg-zinc-900/40 border border-zinc-850/60 rounded-xl space-y-3">
                             <div className="flex justify-between items-start">
@@ -3346,6 +3472,187 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
                                   </>
                                 )}
                               </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Bundles Management Tab */}
+            {activeTab === 'bundles' && (
+              <div className="bg-zinc-950 border border-zinc-900 rounded-3xl p-6 relative shadow-2xl overflow-hidden space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <h3 className="text-lg font-bold text-zinc-100 font-sans tracking-wide">Test Bundles & Health Packages</h3>
+                    <p className="text-xs text-zinc-450 mt-1 font-medium">Combine multiple tests into bundles with discount tags.</p>
+                  </div>
+                  <button
+                    onClick={openAddBundle}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-emerald-500/10 hover:shadow-emerald-500/20 active:scale-[0.97]"
+                  >
+                    <Plus size={14} />
+                    <span>Create Bundle</span>
+                  </button>
+                </div>
+
+                {loading ? (
+                  <div className="flex justify-center py-10">
+                    <Loader className="animate-spin text-emerald-400" size={24} />
+                  </div>
+                ) : bundles.length === 0 ? (
+                  <div className="text-center py-12 bg-zinc-900/10 border border-dashed border-zinc-850 rounded-2xl p-6">
+                    <span className="text-zinc-500 text-xs font-medium block">
+                      No test bundles found in the database.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {/* Desktop Table View */}
+                    <div className="hidden md:block overflow-x-auto border border-zinc-850/60 rounded-2xl bg-zinc-900/25">
+                      <table className="min-w-full divide-y divide-zinc-850/60 text-left text-xs font-medium">
+                        <thead className="bg-zinc-950/40 text-[10px] uppercase font-bold tracking-wider text-zinc-400">
+                          <tr>
+                            <th className="px-5 py-4">Bundle Name</th>
+                            <th className="px-5 py-4">Included Tests</th>
+                            <th className="px-5 py-4">Turnaround</th>
+                            <th className="px-5 py-4">Price</th>
+                            <th className="px-5 py-4">Status</th>
+                            <th className="px-5 py-4 text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-850/40 text-zinc-300">
+                          {bundles.map((bundle) => {
+                            const originalSum = bundle.tests.reduce((sum, t) => sum + t.price, 0);
+                            const discountPct = originalSum > 0 ? Math.round(((originalSum - bundle.price) / originalSum) * 100) : 0;
+                            return (
+                              <tr key={bundle._id} className="hover:bg-zinc-900/30 transition-colors">
+                                <td className="px-5 py-4 font-bold text-zinc-150">
+                                  <div>
+                                    <span>{bundle.name}</span>
+                                    <span className="text-[10px] text-zinc-500 block font-normal mt-0.5 max-w-[200px] truncate" title={bundle.description}>
+                                      {bundle.description}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-5 py-4 max-w-xs">
+                                  <div className="flex flex-wrap gap-1">
+                                    {bundle.tests.map((t) => (
+                                      <span key={t._id} className="px-2 py-0.5 bg-zinc-950 border border-zinc-850/80 rounded text-[9px] text-zinc-450 font-medium">
+                                        {t.name}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </td>
+                                <td className="px-5 py-4 font-mono font-bold text-zinc-400">{bundle.duration}</td>
+                                <td className="px-5 py-4 font-mono">
+                                  <div className="flex flex-col">
+                                    <span className="font-extrabold text-emerald-400">${bundle.price.toFixed(2)}</span>
+                                    {discountPct > 0 && (
+                                      <span className="text-[9px] text-zinc-500 line-through mt-0.5">${originalSum.toFixed(2)} ({discountPct}% off)</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-5 py-4">
+                                  <span className={`px-2.5 py-0.5 rounded-full text-[9px] font-extrabold border uppercase tracking-widest ${
+                                    bundle.isActive
+                                      ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400'
+                                      : 'bg-red-500/10 border-red-500/20 text-red-400'
+                                  }`}>
+                                    {bundle.isActive ? 'Active' : 'Inactive'}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 text-right">
+                                  <div className="flex justify-end items-center gap-2">
+                                    <button
+                                      onClick={() => openEditBundle(bundle)}
+                                      className="p-1.5 rounded-lg border border-zinc-850 hover:border-zinc-700 hover:text-emerald-400 text-zinc-400 transition-colors"
+                                      title="Edit Package"
+                                    >
+                                      <Pencil size={12} />
+                                    </button>
+                                    <button
+                                      onClick={() => handleToggleBundleStatus(bundle)}
+                                      className={`p-1.5 rounded-lg border border-zinc-850 hover:border-zinc-700 transition-colors ${
+                                        bundle.isActive ? 'hover:text-amber-400 text-zinc-400' : 'hover:text-emerald-400 text-zinc-400'
+                                      }`}
+                                      title={bundle.isActive ? 'Deactivate Package' : 'Activate Package'}
+                                    >
+                                      {bundle.isActive ? <ShieldAlert size={12} /> : <ShieldCheck size={12} />}
+                                    </button>
+                                    <button
+                                      onClick={() => handleBundleDeactivate(bundle._id)}
+                                      className="p-1.5 rounded-lg border border-zinc-850 hover:border-zinc-700 hover:text-red-400 text-zinc-400 transition-colors"
+                                      title="Delete Package"
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Card View */}
+                    <div className="md:hidden space-y-3">
+                      {bundles.map((bundle) => {
+                        const originalSum = bundle.tests.reduce((sum, t) => sum + t.price, 0);
+                        const discountPct = originalSum > 0 ? Math.round(((originalSum - bundle.price) / originalSum) * 100) : 0;
+                        return (
+                          <div key={bundle._id} className="p-4 bg-zinc-900/40 border border-zinc-850/60 rounded-xl space-y-3">
+                            <div className="flex justify-between items-start">
+                              <div>
+                                <h4 className="font-bold text-zinc-200 text-sm">{bundle.name}</h4>
+                                <p className="text-[10px] text-zinc-500 mt-1 max-w-[200px] truncate">{bundle.description}</p>
+                              </div>
+                              <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                                bundle.isActive
+                                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                  : 'bg-red-500/10 text-red-400 border-red-500/20'
+                              }`}>
+                                {bundle.isActive ? 'Active' : 'Inactive'}
+                              </span>
+                            </div>
+
+                            <div className="space-y-1.5 text-[10px] text-zinc-500 font-bold">
+                              <div>Included: {bundle.tests.length} tests</div>
+                              <div>Turnaround: <strong className="text-zinc-400">{bundle.duration}</strong></div>
+                              <div className="flex items-center gap-1.5">
+                                <span>Price:</span>
+                                <strong className="text-emerald-400 text-xs font-extrabold font-mono">${bundle.price.toFixed(2)}</strong>
+                                {discountPct > 0 && (
+                                  <span className="line-through text-zinc-650 text-[9px]">${originalSum.toFixed(2)}</span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex justify-end items-center border-t border-zinc-850/40 pt-3 gap-2">
+                              <button
+                                onClick={() => openEditBundle(bundle)}
+                                className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-[10px] font-bold uppercase tracking-wider hover:text-emerald-400 text-zinc-400 bg-zinc-900 transition-colors"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                onClick={() => handleToggleBundleStatus(bundle)}
+                                className={`px-2.5 py-1.5 rounded-lg border border-zinc-800 text-[10px] font-bold uppercase tracking-wider bg-zinc-900 transition-colors ${
+                                  bundle.isActive ? 'hover:text-amber-400 text-zinc-400' : 'hover:text-emerald-400 text-zinc-400'
+                                }`}
+                              >
+                                {bundle.isActive ? 'Deactivate' : 'Activate'}
+                              </button>
+                              <button
+                                onClick={() => handleBundleDeactivate(bundle._id)}
+                                className="px-2.5 py-1.5 rounded-lg border border-zinc-800 text-[10px] font-bold uppercase tracking-wider hover:text-red-400 text-zinc-400 bg-zinc-900 transition-colors"
+                              >
+                                Delete
+                              </button>
                             </div>
                           </div>
                         );
@@ -4188,6 +4495,201 @@ export const AdminDashboard: React.FC<{ defaultTab?: 'overview' | 'bookings' | '
                   className="px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold transition-colors cursor-pointer"
                 >
                   Save Shifts
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Bundle Creation / Edit Modal */}
+      {isBundleModalOpen && (
+        <div className="fixed inset-0 z-55 flex items-start justify-center p-4 bg-black/60 backdrop-blur-sm overflow-y-auto md:items-center">
+          <div className="w-full max-w-lg glassmorphic-card rounded-3xl p-6 relative bg-zinc-900 border border-zinc-800 my-8 max-h-[calc(100vh-4rem)] flex flex-col">
+            <h3 className="text-lg font-bold text-zinc-100 mb-6 font-sans shrink-0">
+              {editingBundle ? 'Edit Test Bundle' : 'Create Test Bundle'}
+            </h3>
+
+            <form onSubmit={handleBundleSubmit} className="space-y-4 overflow-y-auto flex-1 pr-1.5 scrollbar-thin">
+              <div>
+                <label className="block text-[10px] uppercase font-extrabold tracking-widest text-zinc-400 mb-1.5">Bundle Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={bundleForm.name}
+                  onChange={(e) => setBundleForm({ ...bundleForm, name: e.target.value })}
+                  placeholder="e.g. Executive Health Package"
+                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-850 bg-zinc-950 text-zinc-100 text-sm font-medium focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] uppercase font-extrabold tracking-widest text-zinc-400 mb-1.5">Description *</label>
+                <textarea
+                  required
+                  value={bundleForm.description}
+                  onChange={(e) => setBundleForm({ ...bundleForm, description: e.target.value })}
+                  placeholder="Describe the medical coverage of this package..."
+                  rows={3}
+                  className="w-full px-4 py-2.5 rounded-xl border border-zinc-850 bg-zinc-950 text-zinc-100 text-sm font-medium focus:outline-none focus:border-emerald-500 resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[10px] uppercase font-extrabold tracking-widest text-zinc-400 mb-1.5">Turnaround Duration *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bundleForm.duration}
+                    onChange={(e) => setBundleForm({ ...bundleForm, duration: e.target.value })}
+                    placeholder="e.g. 24 hours"
+                    className="w-full px-4 py-2.5 rounded-xl border border-zinc-850 bg-zinc-950 text-zinc-100 text-sm font-medium focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase font-extrabold tracking-widest text-zinc-400 mb-1.5">Package Price ($) *</label>
+                  <input
+                    type="number"
+                    required
+                    min={0}
+                    step="0.01"
+                    value={bundleForm.price || ''}
+                    onChange={(e) => setBundleForm({ ...bundleForm, price: parseFloat(e.target.value) || 0 })}
+                    placeholder="0.00"
+                    className="w-full px-4 py-2.5 rounded-xl border border-zinc-850 bg-zinc-950 text-zinc-100 text-sm font-medium focus:outline-none focus:border-emerald-500 font-mono"
+                  />
+                </div>
+              </div>
+
+              {/* Multi-select active tests */}
+              <div>
+                <label className="block text-[10px] uppercase font-extrabold tracking-widest text-zinc-400 mb-1.5">Select Included Tests *</label>
+                
+                <div className="flex gap-2 mb-2">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-3 top-2.5 text-zinc-650" size={13} />
+                    <input
+                      type="text"
+                      value={bundleSearchQuery}
+                      onChange={(e) => setBundleSearchQuery(e.target.value)}
+                      placeholder="Search active catalog..."
+                      className="w-full pl-9 pr-4 py-2 rounded-xl border border-zinc-850 bg-zinc-950/60 text-zinc-200 text-xs focus:outline-none focus:border-emerald-500/50"
+                    />
+                  </div>
+                  {bundleSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setBundleSearchQuery('')}
+                      className="px-2.5 rounded-xl border border-zinc-800 bg-zinc-950 hover:text-zinc-200 text-zinc-400 text-xs transition-colors"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+
+                <div className="max-h-48 overflow-y-auto border border-zinc-850 rounded-2xl p-2.5 space-y-1.5 bg-zinc-950/40">
+                  {allActiveTests.filter(t => t.name.toLowerCase().includes(bundleSearchQuery.toLowerCase())).length === 0 ? (
+                    <div className="text-center text-zinc-600 text-xs py-4">No matching active tests found.</div>
+                  ) : (
+                    allActiveTests.filter(t => t.name.toLowerCase().includes(bundleSearchQuery.toLowerCase())).map((t) => {
+                      const isChecked = bundleForm.tests.includes(t._id || '');
+                      return (
+                        <label key={t._id} className="flex items-center justify-between gap-3 cursor-pointer p-2 hover:bg-zinc-900/40 rounded-xl transition-colors">
+                          <div className="flex items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setBundleForm({ ...bundleForm, tests: [...bundleForm.tests, t._id || ''] });
+                                } else {
+                                  setBundleForm({ ...bundleForm, tests: bundleForm.tests.filter(id => id !== t._id) });
+                                }
+                              }}
+                              className="w-4 h-4 rounded border-zinc-800 bg-zinc-900 text-emerald-500 focus:ring-emerald-500/30 accent-emerald-500 cursor-pointer"
+                            />
+                            <span className="text-xs text-zinc-300 font-bold">{t.name}</span>
+                          </div>
+                          <span className="text-[11px] font-mono text-emerald-450">${t.price.toFixed(2)}</span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Dynamic discount calculations */}
+              {(() => {
+                const selectedTestsList = allActiveTests.filter(t => bundleForm.tests.includes(t._id || ''));
+                const originalSum = selectedTestsList.reduce((sum, t) => sum + t.price, 0);
+                const discountPct = originalSum > 0 ? Math.round(((originalSum - bundleForm.price) / originalSum) * 100) : 0;
+                const savings = Math.max(0, originalSum - bundleForm.price);
+
+                return (
+                  <div className="p-3.5 bg-zinc-950 border border-zinc-850 rounded-2xl space-y-2 text-xs">
+                    <div className="flex justify-between text-zinc-500 font-medium font-sans">
+                      <span>Sum of Original Prices:</span>
+                      <span className="font-mono text-zinc-300 font-extrabold">${originalSum.toFixed(2)}</span>
+                    </div>
+                    {bundleForm.price > 0 && bundleForm.tests.length > 0 && (
+                      <div className="flex justify-between items-center border-t border-zinc-900 pt-2 font-bold font-sans">
+                        <span className="text-zinc-200">Resulting Discount:</span>
+                        {bundleForm.price > originalSum ? (
+                          <span className="text-amber-500">Package price exceeds sum of tests</span>
+                        ) : (
+                          <span className="text-emerald-400">
+                            {discountPct}% Off (Save ${savings.toFixed(2)})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <div className="flex flex-col gap-2 bg-zinc-950 border border-zinc-850 p-3.5 rounded-2xl">
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    id="bundleIsHomeCollectionAvailable"
+                    checked={bundleForm.isHomeCollectionAvailable}
+                    onChange={(e) => setBundleForm({ ...bundleForm, isHomeCollectionAvailable: e.target.checked })}
+                    className="w-4 h-4 rounded border-zinc-850 bg-zinc-950 text-emerald-500 focus:ring-emerald-500/30 accent-emerald-500 cursor-pointer"
+                  />
+                  <label htmlFor="bundleIsHomeCollectionAvailable" className="text-xs text-zinc-300 font-semibold cursor-pointer">
+                    Home sample collection is available
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    id="bundleIsActive"
+                    checked={bundleForm.isActive}
+                    onChange={(e) => setBundleForm({ ...bundleForm, isActive: e.target.checked })}
+                    className="w-4 h-4 rounded border-zinc-850 bg-zinc-950 text-emerald-500 focus:ring-emerald-500/30 accent-emerald-500 cursor-pointer"
+                  />
+                  <label htmlFor="bundleIsActive" className="text-xs text-zinc-300 font-semibold cursor-pointer">
+                    Make package active immediately
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex gap-3 justify-end pt-4 border-t border-zinc-900 mt-6">
+                <button
+                  type="button"
+                  onClick={() => setIsBundleModalOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-zinc-800 bg-zinc-900 text-xs font-bold text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-450 text-black text-xs font-black uppercase tracking-wider transition-colors cursor-pointer"
+                >
+                  {editingBundle ? 'Save Changes' : 'Create Package'}
                 </button>
               </div>
             </form>

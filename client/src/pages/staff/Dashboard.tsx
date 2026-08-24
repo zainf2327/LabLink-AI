@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import useAuthStore from '../../store/useAuthStore';
 import {
   User,
@@ -22,13 +22,13 @@ import AppLayout from '../../components/layout/AppLayout';
 import { authService } from '../../services/auth.service';
 import { bookingService } from '../../services/booking.service';
 import type { Booking } from '../../services/booking.service';
-import { reportService } from '../../services/report.service';
 import { useConfirm } from '../../hooks/useConfirm';
 import { useToast } from '../../components/Toast';
 
 export const StaffDashboard: React.FC<{ defaultTab?: 'my_assignments' | 'all_bookings' }> = ({
   defaultTab = 'my_assignments',
 }) => {
+  const navigate = useNavigate();
   const { user } = useAuthStore();
   const { confirm } = useConfirm();
   const toast = useToast();
@@ -199,29 +199,7 @@ export const StaffDashboard: React.FC<{ defaultTab?: 'my_assignments' | 'all_boo
     }
   };
 
-  const handleUploadReport = async (bookingId: string, file: File) => {
-    if (!file) return;
-    setActionLoading(bookingId);
-    try {
-      const res = await reportService.uploadReport(bookingId, file);
-      if (res.success) {
-        const report = res.data.report;
-        if (!report.vectorized || !report.summary) {
-          toast.warning(
-            `Report uploaded successfully! Note: AI processing could not be fully completed at this time (Vectorized: ${report.vectorized ? 'Yes' : 'No'}, Summary: ${report.summary ? 'Yes' : 'No'}). The patient can retry it from their dashboard.`
-          );
-        } else {
-          toast.success('Report uploaded successfully! Booking status updated to Report Ready.');
-        }
-        fetchBookings();
-      }
-    } catch (err: any) {
-      console.error(err);
-      toast.error(err.response?.data?.message || 'Failed to upload report.');
-    } finally {
-      setActionLoading(null);
-    }
-  };
+
 
   const handleCancelBooking = (bookingId: string) => {
     confirm({
@@ -361,21 +339,13 @@ export const StaffDashboard: React.FC<{ defaultTab?: 'my_assignments' | 'all_boo
         );
       case 'in_lab':
         return (
-          <label className="px-3.5 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-black text-xs font-extrabold transition-all cursor-pointer transform active:scale-95 flex items-center justify-center gap-1">
+          <button
+            onClick={() => navigate(`/staff/upload-report/${booking._id}`)}
+            className="px-3.5 py-1.5 rounded-lg bg-teal-500 hover:bg-teal-400 text-black text-xs font-extrabold transition-all cursor-pointer transform active:scale-95 flex items-center justify-center gap-1"
+          >
             <FileCheck size={12} />
             <span>Upload Report</span>
-            <input
-              type="file"
-              accept="application/pdf"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  handleUploadReport(booking._id, file);
-                }
-              }}
-            />
-          </label>
+          </button>
         );
       case 'report_ready':
         return (
@@ -567,11 +537,23 @@ export const StaffDashboard: React.FC<{ defaultTab?: 'my_assignments' | 'all_boo
                           <span>{booking.homeSampling.scheduledAt ? new Date(booking.homeSampling.scheduledAt).toLocaleString() : 'No date set'}</span>
                         </div>
 
+                        {/* List of packages */}
+                        {booking.bundles && booking.bundles.length > 0 && (
+                          <div className="text-[11px] text-zinc-400 flex flex-wrap gap-1.5 items-center mb-1.5">
+                            <span className="text-zinc-600 uppercase font-extrabold tracking-wide">Packages:</span>
+                            {booking.bundles.map((b) => (
+                              <span key={b.bundleId} className="px-2 py-0.5 bg-indigo-500/15 border border-indigo-500/35 text-indigo-300 rounded-full text-[10px] font-extrabold tracking-wide shadow-sm shadow-indigo-500/10">
+                                {b.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
                         {/* List of tests */}
                         <div className="text-[11px] text-zinc-400 flex flex-wrap gap-1.5 items-center">
                           <span className="text-zinc-600 uppercase font-extrabold tracking-wide">Tests:</span>
                           {booking.tests.map((t) => (
-                            <span key={t.testId} className="px-1.5 py-0.5 bg-zinc-850 border border-zinc-800 text-zinc-350 rounded font-medium">
+                            <span key={t.testId} className="px-2 py-0.5 bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 rounded-full text-[10px] font-bold tracking-wide shadow-sm shadow-cyan-500/10">
                               {t.name}
                             </span>
                           ))}

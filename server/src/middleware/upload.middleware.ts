@@ -36,3 +36,35 @@ export const uploadSingle = (fieldName: string): RequestHandler => {
     });
   };
 };
+
+const imageAndPdfFilter = (req: Request, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+  const allowedMimeTypes = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+  if (allowedMimeTypes.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Only PDF or image files (PNG, JPG, JPEG, WEBP) are allowed for prescriptions!') as any);
+  }
+};
+
+const uploadImageOrPdf = multer({
+  storage,
+  fileFilter: imageAndPdfFilter,
+  limits: {
+    fileSize: 10 * 1024 * 1024, // 10MB limit
+  },
+});
+
+export const uploadPrescriptionFile = (fieldName: string): RequestHandler => {
+  const multerMiddleware = uploadImageOrPdf.single(fieldName);
+  
+  return (req: Request, res: Response, next: NextFunction): void => {
+    multerMiddleware(req, res, (err: any) => {
+      if (err) {
+        const error = new Error(err.message || 'File upload failed') as any;
+        error.statusCode = 400;
+        return next(error);
+      }
+      next();
+    });
+  };
+};

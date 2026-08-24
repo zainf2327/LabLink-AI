@@ -26,6 +26,12 @@ export interface Booking {
   patientId: string;
   forMemberId?: string | null;
   tests: BookingTest[];
+  bundles?: {
+    bundleId: string;
+    name: string;
+    price: number;
+    tests: string[];
+  }[];
   status:
   | 'pending_payment'
   | 'scheduled'
@@ -63,7 +69,8 @@ export interface Payment {
 export const bookingService = {
   async createBooking(data: {
     forMemberId?: string | null;
-    tests: string[];
+    tests?: string[];
+    bundles?: string[];
     couponCode?: string | null;
     homeSampling?: {
       requested: boolean;
