@@ -3,6 +3,7 @@ import type { Test } from './catalog.service';
 
 export interface TestBundle {
   _id: string;
+  id?: string;
   name: string;
   description: string;
   tests: Test[];
