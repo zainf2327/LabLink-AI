@@ -26,6 +26,7 @@ export interface IUser extends Document {
   walletBalance: number;
   assignedRegions: string[];
   shifts: IWorkShift[];
+  stripeCustomerId?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -78,6 +79,7 @@ const UserSchema: Schema = new Schema(
       ],
       default: [],
     },
+    stripeCustomerId: { type: String },
   },
   {
     timestamps: true,
@@ -86,6 +88,7 @@ const UserSchema: Schema = new Schema(
 
 // Indexes
 UserSchema.index({ googleId: 1 });
+UserSchema.index({ stripeCustomerId: 1 });
 
 const User = mongoose.model<IUser>('User', UserSchema);
 export default User;

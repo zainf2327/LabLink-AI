@@ -1,13 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import useAuthStore from '../store/useAuthStore';
 import AppLayout from '../components/layout/AppLayout';
-import { User, Lock, Calendar, ChevronsUpDown, Search, MapPin } from 'lucide-react';
+import { User, Lock, Calendar, ChevronsUpDown, Search, MapPin, CreditCard, Trash2, Plus, Sparkles } from 'lucide-react';
 import { authService } from '../services/auth.service';
 import { api } from '../services/api';
 import { AlertBanner } from '../components/AlertBanner';
 import { useToast } from '../components/Toast';
 import { regionService } from '../services/region.service';
 import type { Region } from '../services/region.service';
+import { paymentMethodService, type SavedCard } from '../services/paymentMethod.service';
+import { AddCardModal } from '../components/AddCardModal';
 
 export const ProfileSettings: React.FC = () => {
   const { user } = useAuthStore();
@@ -27,6 +29,62 @@ export const ProfileSettings: React.FC = () => {
   // Coverage regions (for staff only)
   const [coverageRegions, setCoverageRegions] = useState<Region[]>([]);
   const [loadingRegions, setLoadingRegions] = useState(false);
+
+  // Saved Cards (for patients)
+  const [savedCards, setSavedCards] = useState<SavedCard[]>([]);
+  const [loadingCards, setLoadingCards] = useState(false);
+  const [addCardModalOpen, setAddCardModalOpen] = useState(false);
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+
+  const fetchSavedCards = async () => {
+    if (user?.role !== 'patient') return;
+    setLoadingCards(true);
+    try {
+      const cards = await paymentMethodService.getSavedCards();
+      setSavedCards(cards);
+    } catch (err) {
+      console.error('Failed to load saved cards:', err);
+    } finally {
+      setLoadingCards(false);
+    }
+  };
+
+  useEffect(() => {
+    if (user?.role === 'patient') {
+      fetchSavedCards();
+    }
+  }, [user]);
+
+  const handleSetDefaultCard = async (cardId: string) => {
+    setActionLoadingId(cardId);
+    try {
+      const res = await paymentMethodService.setDefaultCard(cardId);
+      if (res.success) {
+        toast.success('Default payment card updated.');
+        await fetchSavedCards();
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to update default card.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  const handleRemoveCard = async (cardId: string) => {
+    if (!window.confirm('Are you sure you want to remove this saved card?')) return;
+    setActionLoadingId(cardId);
+    try {
+      const res = await paymentMethodService.removeCard(cardId);
+      if (res.success) {
+        toast.success('Card removed successfully.');
+        await fetchSavedCards();
+      }
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to remove card.');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
 
   useEffect(() => {
     if (user?.role === 'staff' && user?.assignedRegions?.length) {
@@ -598,6 +656,125 @@ export const ProfileSettings: React.FC = () => {
             )}
           </div>
         )}
+
+        {/* Payment Methods & Saved Cards (Accessible to patients) */}
+        {user?.role === 'patient' && (
+          <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-800 mb-1 flex items-center gap-2">
+                  <CreditCard className="text-blue-500" size={18} />
+                  <span>Payment Methods & Saved Cards</span>
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Manage your saved payment cards for 1-click test checkout and subscriptions.
+                </p>
+              </div>
+              <button
+                onClick={() => setAddCardModalOpen(true)}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-all shadow-sm shadow-blue-600/10 cursor-pointer"
+              >
+                <Plus size={14} />
+                <span>Add Card</span>
+              </button>
+            </div>
+
+            {loadingCards ? (
+              <div className="flex items-center gap-2 text-slate-400 text-xs py-4">
+                <span className="w-4 h-4 rounded-full border-2 border-slate-300 border-t-blue-500 animate-spin" />
+                <span>Loading saved payment methods...</span>
+              </div>
+            ) : savedCards.length === 0 ? (
+              <div className="p-6 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
+                <div className="w-10 h-10 rounded-full bg-blue-50 text-blue-500 mx-auto flex items-center justify-center">
+                  <CreditCard size={18} />
+                </div>
+                <p className="text-xs font-semibold text-slate-600">No saved cards found</p>
+                <p className="text-[11px] text-slate-400 max-w-sm mx-auto">
+                  Add a credit or debit card to enjoy faster checkout for laboratory bookings, home collection, and memberships.
+                </p>
+                <button
+                  onClick={() => setAddCardModalOpen(true)}
+                  className="mt-2 text-xs font-bold text-blue-600 hover:text-blue-700 underline cursor-pointer"
+                >
+                  + Add your first card
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-2">
+                {savedCards.map((card) => {
+                  const b = card.brand.toLowerCase();
+                  let brandLabel = card.brand.toUpperCase();
+                  let brandBg = 'bg-blue-600 text-white';
+                  if (b === 'visa') { brandBg = 'bg-indigo-600 text-white'; brandLabel = 'VISA'; }
+                  else if (b === 'mastercard') { brandBg = 'bg-amber-600 text-white'; brandLabel = 'MC'; }
+                  else if (b === 'amex' || b === 'american express') { brandBg = 'bg-emerald-600 text-white'; brandLabel = 'AMEX'; }
+                  else if (b === 'discover') { brandBg = 'bg-orange-600 text-white'; brandLabel = 'DISC'; }
+
+                  const isBusy = actionLoadingId === card.id;
+
+                  return (
+                    <div
+                      key={card.id}
+                      className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 hover:bg-white hover:border-slate-300 transition-all flex flex-col justify-between space-y-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className={`text-[10px] font-black px-2 py-0.5 rounded tracking-widest ${brandBg}`}>
+                            {brandLabel}
+                          </span>
+                          {card.isDefault && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center gap-1">
+                              <Sparkles size={10} /> Default
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {!card.isDefault && (
+                            <button
+                              onClick={() => handleSetDefaultCard(card.id)}
+                              disabled={isBusy}
+                              className="text-[11px] font-semibold text-blue-600 hover:text-blue-700 hover:underline px-2 py-1 cursor-pointer disabled:opacity-50"
+                            >
+                              Set Default
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleRemoveCard(card.id)}
+                            disabled={isBusy}
+                            className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition-colors cursor-pointer disabled:opacity-50"
+                            title="Remove Card"
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-baseline justify-between pt-1 border-t border-slate-200/60">
+                        <span className="text-sm font-bold text-slate-800 tracking-wider font-mono">
+                          •••• {card.last4}
+                        </span>
+                        <span className="text-xs text-slate-400 font-medium">
+                          Expires {String(card.expMonth).padStart(2, '0')}/{card.expYear.toString().slice(-2)}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Add Card Modal */}
+        <AddCardModal
+          isOpen={addCardModalOpen}
+          onClose={() => setAddCardModalOpen(false)}
+          onSuccess={() => {
+            setAddCardModalOpen(false);
+            fetchSavedCards();
+          }}
+        />
 
       </div>
     </AppLayout>

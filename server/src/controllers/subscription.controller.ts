@@ -201,12 +201,16 @@ export const createSubscriptionIntent = asyncHandler(async (req: Request, res: R
   }
 
   // Create Stripe PaymentIntent
+  const customerId = await stripeService.getOrCreateCustomer(req.user.id, patient.email, patient.name);
   const amountInCents = Math.round(stripeAmount * 100);
   const intent = await stripeService.createPaymentIntent(
     amountInCents,
     'usd',
     plan._id.toString(),
-    `sub_${req.user.id}_${new Date().getTime()}` // idempotency key
+    `sub_${req.user.id}_${new Date().getTime()}`, // idempotency key
+    undefined,
+    customerId,
+    Boolean(req.body.saveCard)
   );
 
   const payment = new Payment({

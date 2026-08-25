@@ -21,7 +21,9 @@ vi.mock('resend', () => {
 vi.mock('stripe', () => {
   const mockStripeInstance = {
     customers: {
-      create: vi.fn().mockResolvedValue({ id: 'cus_dummy_id' }),
+      create: vi.fn().mockResolvedValue({ id: 'cus_dummy_id', invoice_settings: { default_payment_method: null } }),
+      retrieve: vi.fn().mockResolvedValue({ id: 'cus_dummy_id', invoice_settings: { default_payment_method: 'pm_card_visa' } }),
+      update: vi.fn().mockResolvedValue({ id: 'cus_dummy_id' }),
     },
     paymentIntents: {
       create: vi.fn().mockResolvedValue({
@@ -31,11 +33,34 @@ vi.mock('stripe', () => {
       retrieve: vi.fn().mockResolvedValue({
         id: 'pi_dummy_id',
         status: 'succeeded',
+        customer: 'cus_dummy_id',
+        payment_method: 'pm_card_visa',
+      }),
+      update: vi.fn().mockResolvedValue({
+        id: 'pi_dummy_id',
       }),
       confirm: vi.fn().mockResolvedValue({
         id: 'pi_dummy_id',
         status: 'succeeded',
       }),
+    },
+    setupIntents: {
+      create: vi.fn().mockResolvedValue({
+        id: 'seti_dummy_id',
+        client_secret: 'seti_dummy_secret',
+      }),
+    },
+    paymentMethods: {
+      list: vi.fn().mockResolvedValue({
+        data: [
+          {
+            id: 'pm_card_visa',
+            card: { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2028 },
+          },
+        ],
+      }),
+      detach: vi.fn().mockResolvedValue({ id: 'pm_card_visa' }),
+      attach: vi.fn().mockResolvedValue({ id: 'pm_card_visa' }),
     },
     balance: {
       retrieve: vi.fn().mockResolvedValue({}),

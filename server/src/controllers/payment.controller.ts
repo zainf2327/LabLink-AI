@@ -12,10 +12,73 @@ export const createPaymentIntent = asyncHandler(async (req: Request, res: Respon
 
   const validated = req.body;
 
-  const result = await paymentService.createPaymentIntent(req.user.id, validated.reservationId || validated.bookingId);
+  const result = await paymentService.createPaymentIntent(
+    req.user.id,
+    validated.reservationId || validated.bookingId,
+    validated.saveCard
+  );
 
   res.status(200).json({
     success: true,
+    data: result,
+  });
+});
+
+export const getSavedPaymentMethods = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const cards = await paymentService.getSavedCards(req.user.id);
+
+  res.status(200).json({
+    success: true,
+    data: { cards },
+  });
+});
+
+export const createSetupIntent = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const result = await paymentService.createSetupIntent(req.user.id);
+
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+});
+
+export const setDefaultPaymentMethod = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const id = req.params.id as string;
+  await paymentService.setDefaultCard(req.user.id, id);
+
+  res.status(200).json({
+    success: true,
+    message: 'Default payment method updated successfully',
+  });
+});
+
+export const detachPaymentMethod = asyncHandler(async (req: Request, res: Response): Promise<void> => {
+  if (!req.user) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
+
+  const id = req.params.id as string;
+  const result = await paymentService.detachCard(req.user.id, id);
+
+  res.status(200).json({
+    success: true,
+    message: 'Payment method removed successfully',
     data: result,
   });
 });

@@ -80,14 +80,23 @@ export const createTopUpIntent = asyncHandler(async (req: Request, res: Response
     return;
   }
 
-  const { amount } = req.body as { amount: number };
+  const { amount, saveCard } = req.body as { amount: number; saveCard?: boolean };
+
+  const user = await User.findById(req.user.id);
+  let customerId: string | undefined;
+  if (user) {
+    customerId = await stripeService.getOrCreateCustomer(req.user.id, user.email, user.name);
+  }
 
   const amountInCents = Math.round(amount * 100);
   const intent = await stripeService.createPaymentIntent(
     amountInCents,
     'usd',
     `wallet_topup_${req.user.id}`,
-    `wallet_topup_${req.user.id}_${Date.now()}`
+    `wallet_topup_${req.user.id}_${Date.now()}`,
+    undefined,
+    customerId,
+    Boolean(saveCard)
   );
 
   // Create a pending Payment record in DB for webhook traceability

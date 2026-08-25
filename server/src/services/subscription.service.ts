@@ -127,6 +127,7 @@ export const subscriptionService = {
         if (stripeIntent.status !== 'succeeded') {
           throw new AppError('Stripe payment has not succeeded', 400);
         }
+        await stripeService.handlePostPaymentCardSave(paymentIntentId);
       } catch (err) {
         // Rollback payment state
         await Payment.findOneAndUpdate(

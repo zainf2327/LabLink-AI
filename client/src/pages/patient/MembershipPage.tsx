@@ -9,6 +9,7 @@ import { useConfirm } from '../../hooks/useConfirm';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { useToast } from '../../hooks/useToast';
+import { SavedCardSelector } from '../../components/SavedCardSelector';
 import {
   Shield,
   Check,
@@ -77,6 +78,8 @@ const MembershipPageContent: React.FC = () => {
   const [walletAmountUsed, setWalletAmountUsed] = useState(0);
   const [proratedAmount, setProratedAmount] = useState(0);
   const [cardName, setCardName] = useState('');
+  const [selectedCardId, setSelectedCardId] = useState<string | 'new'>('new');
+  const [saveCard, setSaveCard] = useState<boolean>(true);
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
   // Family Selection Modal state
@@ -166,27 +169,41 @@ const MembershipPageContent: React.FC = () => {
       return;
     }
 
-    if (!cardName.trim()) {
-      setPaymentError('Cardholder name is required.');
-      return;
-    }
+    let paymentMethodPayload: any;
 
-    const cardElement = elements.getElement(CardElement);
-    if (!cardElement) {
-      setPaymentError('Payment card field is missing.');
-      return;
+    if (selectedCardId !== 'new') {
+      paymentMethodPayload = selectedCardId;
+    } else {
+      if (!cardName.trim()) {
+        setPaymentError('Cardholder name is required.');
+        return;
+      }
+
+      const cardElement = elements.getElement(CardElement);
+      if (!cardElement) {
+        setPaymentError('Payment card field is missing.');
+        return;
+      }
+
+      paymentMethodPayload = {
+        card: cardElement,
+        billing_details: {
+          name: cardName,
+        },
+      };
     }
 
     setSubmitting(true);
     try {
-      const stripeResult = await stripe.confirmCardPayment(clientSecret, {
-        payment_method: {
-          card: cardElement,
-          billing_details: {
-            name: cardName,
-          },
-        },
-      });
+      const confirmParams: any = {
+        payment_method: paymentMethodPayload,
+      };
+
+      if (selectedCardId === 'new' && saveCard) {
+        confirmParams.setup_future_usage = 'off_session';
+      }
+
+      const stripeResult = await stripe.confirmCardPayment(clientSecret, confirmParams);
 
       if (stripeResult.error) {
         setPaymentError(stripeResult.error.message || 'Payment failed. Please try again.');
@@ -793,46 +810,15 @@ const MembershipPageContent: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="space-y-4">
-                    {/* Cardholder Name */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Cardholder Name</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Jane Doe"
-                        value={cardName}
-                        onChange={(e) => setCardName(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-zinc-950 border border-zinc-800 text-xs text-zinc-100 placeholder:text-zinc-650 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/20"
-                      />
-                    </div>
-
-                    {/* Card Details */}
-                    <div className="space-y-1.5">
-                      <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wide">Card details</label>
-                      <div className="w-full px-3.5 py-3.5 rounded-xl border border-zinc-800 bg-zinc-950 text-zinc-200 text-xs">
-                        <CardElement
-                          options={{
-                            style: {
-                              base: {
-                                color: '#0f172a',
-                                fontFamily: 'Inter, sans-serif',
-                                fontSmoothing: 'antialiased',
-                                fontSize: '13px',
-                                '::placeholder': {
-                                  color: '#94a3b8',
-                                },
-                              },
-                              invalid: {
-                                color: '#ef4444',
-                                iconColor: '#ef4444',
-                              },
-                            },
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
+                  <SavedCardSelector
+                    selectedCardId={selectedCardId}
+                    onSelectCard={setSelectedCardId}
+                    saveCard={saveCard}
+                    onSaveCardChange={setSaveCard}
+                    cardName={cardName}
+                    onCardNameChange={setCardName}
+                    disabled={submitting}
+                  />
 
                   <div className="pt-4 border-t border-zinc-850 flex justify-end gap-3">
                     <button

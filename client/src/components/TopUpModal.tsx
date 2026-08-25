@@ -3,6 +3,7 @@ import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import { walletService } from '../services/wallet.service';
 import { useToast } from '../hooks/useToast';
+import { SavedCardSelector } from './SavedCardSelector';
 import {
   X,
   Wallet,
@@ -15,19 +16,6 @@ import {
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '');
 
 const PRESET_AMOUNTS = [10, 25, 50, 100];
-
-const CARD_ELEMENT_OPTIONS = {
-  style: {
-    base: {
-      color: '#1e293b', // slate-800 text for readability in light mode
-      fontFamily: '"Inter", system-ui, sans-serif',
-      fontSize: '14px',
-      fontSmoothing: 'antialiased',
-      '::placeholder': { color: '#94a3b8' },
-    },
-    invalid: { color: '#ef4444', iconColor: '#ef4444' },
-  },
-};
 
 interface TopUpFormProps {
   onSuccess: (newBalance: number, creditAmount: number) => void;
@@ -44,6 +32,8 @@ const TopUpForm: React.FC<TopUpFormProps> = ({ onSuccess, onClose }) => {
   const [useCustom, setUseCustom] = useState(false);
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [cardName, setCardName] = useState('');
+  const [selectedCardId, setSelectedCardId] = useState<string | 'new'>('new');
+  const [saveCard, setSaveCard] = useState<boolean>(true);
   const [step, setStep] = useState<'amount' | 'card' | 'success'>('amount');
   const [loading, setLoading] = useState(false);
 
@@ -69,15 +59,29 @@ const TopUpForm: React.FC<TopUpFormProps> = ({ onSuccess, onClose }) => {
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!stripe || !elements || !clientSecret) { toast.error('Stripe has not initialized.'); return; }
-    if (!cardName.trim()) { toast.error('Please enter the cardholder name.'); return; }
-    const cardElement = elements.getElement(CardElement);
-    if (!cardElement) { toast.error('Card element missing.'); return; }
+
+    let paymentMethodPayload: any;
+
+    if (selectedCardId !== 'new') {
+      paymentMethodPayload = selectedCardId;
+    } else {
+      if (!cardName.trim()) { toast.error('Please enter the cardholder name.'); return; }
+      const cardElement = elements.getElement(CardElement);
+      if (!cardElement) { toast.error('Card element missing.'); return; }
+      paymentMethodPayload = { card: cardElement, billing_details: { name: cardName } };
+    }
 
     setLoading(true);
     try {
-      const stripeResult = await stripe.confirmCardPayment(clientSecret, {
-        payment_method: { card: cardElement, billing_details: { name: cardName } },
-      });
+      const confirmParams: any = {
+        payment_method: paymentMethodPayload,
+      };
+
+      if (selectedCardId === 'new' && saveCard) {
+        confirmParams.setup_future_usage = 'off_session';
+      }
+
+      const stripeResult = await stripe.confirmCardPayment(clientSecret, confirmParams);
       if (stripeResult.error) {
         toast.error(stripeResult.error.message || 'Payment failed. Please check your card details.');
         setLoading(false);
@@ -176,23 +180,15 @@ const TopUpForm: React.FC<TopUpFormProps> = ({ onSuccess, onClose }) => {
           </button>
         </div>
 
-        <div>
-          <label className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">Cardholder Name</label>
-          <input
-            type="text"
-            placeholder="Jane Doe"
-            value={cardName}
-            onChange={(e) => setCardName(e.target.value)}
-            className="w-full px-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:border-blue-500/50 transition-all"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-slate-500 mb-1.5 uppercase tracking-wider">Card Details</label>
-          <div className="px-4 py-3 rounded-xl bg-white border border-slate-200 focus-within:border-blue-500/50 transition-all">
-            <CardElement options={CARD_ELEMENT_OPTIONS} />
-          </div>
-        </div>
+        <SavedCardSelector
+          selectedCardId={selectedCardId}
+          onSelectCard={setSelectedCardId}
+          saveCard={saveCard}
+          onSaveCardChange={setSaveCard}
+          cardName={cardName}
+          onCardNameChange={setCardName}
+          disabled={loading}
+        />
 
         <p className="text-[10px] text-slate-400 text-center">
           Payments are processed securely by Stripe. LabLink never stores card data.

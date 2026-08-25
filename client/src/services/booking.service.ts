@@ -192,7 +192,8 @@ export const bookingService = {
 
   async createPaymentIntent(
     id: string,
-    isReservation: boolean = false
+    isReservation: boolean = false,
+    saveCard?: boolean
   ): Promise<{
     success: boolean;
     data: {
@@ -203,7 +204,7 @@ export const bookingService = {
       booking?: Booking | Reservation;
     };
   }> {
-    const payload = isReservation ? { reservationId: id } : { bookingId: id };
+    const payload = isReservation ? { reservationId: id, saveCard } : { bookingId: id, saveCard };
     const response = await api.post('/payments/create-intent', payload);
     return response.data;
   },

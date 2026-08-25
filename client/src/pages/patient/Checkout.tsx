@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { useToast } from '../../hooks/useToast';
 import { DateTimeSlotPicker } from '../../components/DateTimeSlotPicker';
+import { SavedCardSelector } from '../../components/SavedCardSelector';
 
 // Initialize Stripe Promise
 const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '');
@@ -100,6 +101,8 @@ const CheckoutForm: React.FC = () => {
 
   // Credit Card states
   const [cardName, setCardName] = useState('');
+  const [selectedCardId, setSelectedCardId] = useState<string | 'new'>('new');
+  const [saveCard, setSaveCard] = useState<boolean>(true);
 
   const location = useLocation();
   const searchParams = new URLSearchParams(location.search);
@@ -543,29 +546,43 @@ const CheckoutForm: React.FC = () => {
       return;
     }
 
-    if (!cardName.trim()) {
-      toast.error('Please enter the cardholder name.');
-      return;
-    }
+    let paymentMethodPayload: any;
 
-    const cardElement = elements.getElement(CardElement);
-    if (!cardElement) {
-      toast.error('Payment element missing.');
-      return;
+    if (selectedCardId !== 'new') {
+      paymentMethodPayload = selectedCardId;
+    } else {
+      if (!cardName.trim()) {
+        toast.error('Please enter the cardholder name.');
+        return;
+      }
+
+      const cardElement = elements.getElement(CardElement);
+      if (!cardElement) {
+        toast.error('Payment element missing.');
+        return;
+      }
+
+      paymentMethodPayload = {
+        card: cardElement,
+        billing_details: {
+          name: cardName,
+          email: user?.email || undefined,
+        },
+      };
     }
 
     setLoading(true);
     try {
       // 1. Confirm Card Payment client-side with Stripe
-      const stripeResult = await stripe.confirmCardPayment(paymentSecret, {
-        payment_method: {
-          card: cardElement,
-          billing_details: {
-            name: cardName,
-            email: user?.email || undefined,
-          },
-        },
-      });
+      const confirmParams: any = {
+        payment_method: paymentMethodPayload,
+      };
+
+      if (selectedCardId === 'new' && saveCard) {
+        confirmParams.setup_future_usage = 'off_session';
+      }
+
+      const stripeResult = await stripe.confirmCardPayment(paymentSecret, confirmParams);
 
       if (stripeResult.error) {
         toast.error(stripeResult.error.message || 'Payment failed. Please check card details.');
@@ -950,50 +967,15 @@ const CheckoutForm: React.FC = () => {
 
 
 
-              <div className="space-y-4">
-                {/* Cardholder Name */}
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">
-                    Cardholder Name
-                  </label>
-                  <input
-                    type="text"
-                    value={cardName}
-                    onChange={(e) => setCardName(e.target.value)}
-                    placeholder="Jane Doe"
-                    required
-                    className="w-full px-4 py-3 rounded-xl bg-white border border-slate-200 text-sm text-slate-700 placeholder-slate-400 focus:outline-none focus:border-emerald-500/50 transition-all"
-                  />
-                </div>
-
-                {/* Secure Card Element */}
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-zinc-400 uppercase tracking-wider block">
-                    Card Details
-                  </label>
-                  <div className="w-full px-4 py-4 rounded-xl bg-white border border-slate-200 focus-within:border-emerald-500/50 transition-all">
-                    <CardElement
-                      options={{
-                        style: {
-                          base: {
-                            color: '#1e293b', // slate-800 text for readability in light container
-                            fontFamily: '"Inter", system-ui, sans-serif',
-                            fontSize: '14px',
-                            fontSmoothing: 'antialiased',
-                            '::placeholder': {
-                              color: '#94a3b8', // slate-400 placeholder
-                            },
-                          },
-                          invalid: {
-                            color: '#ef4444',
-                            iconColor: '#ef4444',
-                          },
-                        },
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
+              <SavedCardSelector
+                selectedCardId={selectedCardId}
+                onSelectCard={setSelectedCardId}
+                saveCard={saveCard}
+                onSaveCardChange={setSaveCard}
+                cardName={cardName}
+                onCardNameChange={setCardName}
+                disabled={loading}
+              />
 
               {/* Pay Now Button */}
               <button

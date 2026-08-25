@@ -6,7 +6,7 @@ import { bookingService } from './booking.service.js';
 import Coupon from '../models/Coupon.model.js';
 import User from '../models/User.model.js';
 import WalletTransaction from '../models/WalletTransaction.model.js';
-import { stripeService } from './stripe.service.js';
+import { stripeService, ISavedCard } from './stripe.service.js';
 import { calendarService } from './calendar.service.js';
 import { notifyWalletTopUp } from './notification.service.js';
 import { AppError } from '../utils/AppError.js';
@@ -15,7 +15,8 @@ import logger from '../utils/logger.js';
 export const paymentService = {
   async createPaymentIntent(
     patientId: string,
-    id: string
+    id: string,
+    saveCard?: boolean
   ): Promise<{ clientSecret: string | null; paymentId: string; walletAmountUsed: number; stripeAmount: number; booking?: IBooking | null }> {
     const reservation = await Reservation.findById(id);
 
@@ -79,6 +80,15 @@ export const paymentService = {
           const stripeIntent = await stripeService.retrievePaymentIntent(
             existingPayment.stripePaymentIntentId
           );
+
+          const patientUser = await User.findById(patientId);
+          if (patientUser) {
+            const customerId = await stripeService.getOrCreateCustomer(patientId, patientUser.email, patientUser.name);
+            await stripeService.updatePaymentIntent(existingPayment.stripePaymentIntentId, {
+              customer: customerId,
+              setup_future_usage: saveCard ? 'off_session' : undefined,
+            });
+          }
           
           if (!reservation.paymentIntentId) {
             reservation.paymentIntentId = existingPayment.stripePaymentIntentId;
@@ -100,11 +110,20 @@ export const paymentService = {
       const amountInCents = Math.round(stripeAmount * 100);
       let intent;
       try {
+        const patientUser = await User.findById(patientId);
+        let customerId: string | undefined;
+        if (patientUser) {
+          customerId = await stripeService.getOrCreateCustomer(patientId, patientUser.email, patientUser.name);
+        }
+
         intent = await stripeService.createPaymentIntent(
           amountInCents,
           'usd',
           reservation._id.toString(),
-          `reservation_${id}`
+          `reservation_${id}`,
+          undefined,
+          customerId,
+          saveCard
         );
       } catch (err) {
         reservation.status = 'CANCELLED';
@@ -228,6 +247,15 @@ export const paymentService = {
           const stripeIntent = await stripeService.retrievePaymentIntent(
             existingPayment.stripePaymentIntentId
           );
+
+          if (patient) {
+            const customerId = await stripeService.getOrCreateCustomer(patient._id.toString(), patient.email, patient.name);
+            await stripeService.updatePaymentIntent(existingPayment.stripePaymentIntentId, {
+              customer: customerId,
+              setup_future_usage: saveCard ? 'off_session' : undefined,
+            });
+          }
+
           return {
             clientSecret: stripeIntent.client_secret,
             paymentId: existingPayment._id.toString(),
@@ -244,11 +272,19 @@ export const paymentService = {
       }
 
       const amountInCents = Math.round(stripeAmount * 100);
+      let customerId: string | undefined;
+      if (patient) {
+        customerId = await stripeService.getOrCreateCustomer(patient._id.toString(), patient.email, patient.name);
+      }
+
       const intent = await stripeService.createPaymentIntent(
         amountInCents,
         'usd',
         booking._id.toString(),
-        `booking_${id}`
+        `booking_${id}`,
+        undefined,
+        customerId,
+        saveCard
       );
 
       let paymentDoc;
@@ -396,6 +432,9 @@ export const paymentService = {
       return;
     }
 
+    // Ensure saved card is attached and default status resolved for customer
+    await stripeService.handlePostPaymentCardSave(paymentIntentId);
+
     if (stripeIntent.metadata && stripeIntent.metadata.action === 'booking_edit') {
       // Handle booking edit payment completion
       const bookingId = stripeIntent.metadata.bookingId;
@@ -503,5 +542,42 @@ export const paymentService = {
       walletBalance: updatedUser.walletBalance,
       creditAmount,
     };
+  },
+
+  async getSavedCards(userId: string): Promise<ISavedCard[]> {
+    const user = await User.findById(userId);
+    if (!user || !user.stripeCustomerId) {
+      return [];
+    }
+    return await stripeService.listSavedCards(user.stripeCustomerId);
+  },
+
+  async createSetupIntent(userId: string): Promise<{ clientSecret: string | null; id: string }> {
+    const user = await User.findById(userId);
+    if (!user) {
+      throw new AppError('User not found', 404);
+    }
+    const customerId = await stripeService.getOrCreateCustomer(userId, user.email, user.name);
+    const setupIntent = await stripeService.createSetupIntent(customerId);
+    return {
+      clientSecret: setupIntent.client_secret,
+      id: setupIntent.id,
+    };
+  },
+
+  async setDefaultCard(userId: string, paymentMethodId: string): Promise<void> {
+    const user = await User.findById(userId);
+    if (!user || !user.stripeCustomerId) {
+      throw new AppError('No payment account found for this user', 404);
+    }
+    await stripeService.setDefaultCard(user.stripeCustomerId, paymentMethodId);
+  },
+
+  async detachCard(userId: string, paymentMethodId: string): Promise<{ nextDefaultCardId: string | null }> {
+    const user = await User.findById(userId);
+    if (!user || !user.stripeCustomerId) {
+      throw new AppError('No payment account found for this user', 404);
+    }
+    return await stripeService.detachCard(user.stripeCustomerId, paymentMethodId);
   },
 };
