@@ -17,20 +17,6 @@ The platform features robust role-based access control (Patient, Staff, Admin), 
 
 ---
 
-## 📺 Project Walkthrough Video
-
-<!-- PLACEHOLDER FOR WALKTHROUGH VIDEO -->
-> [!NOTE]
-> Add your platform product walkthrough video here. You can embed a YouTube/Vimeo link or a hosted MP4 format:
-> 
-> ```html
-> <a href="YOUR_VIDEO_URL_HERE">
->   <img src="https://img.youtube.com/vi/YOUR_VIDEO_ID/0.jpg" alt="LabLink AI Product Walkthrough" width="100%" />
-> </a>
-> ```
-
----
-
 ## 🚀 Technology Stack
 
 | Layer | Technologies |
