@@ -1,23 +1,20 @@
-# LabLink AI — AI-Powered Diagnostic Lab & Radiology Booking SaaS
+# LabLink AI
 
-![React](https://img.shields.io/badge/React-61DAFB?style=for-the-badge&logo=react&logoColor=black)
-![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
-![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)
-![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
-![Express 5](https://img.shields.io/badge/Express-000000?style=for-the-badge&logo=express&logoColor=white)
-![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=for-the-badge&logo=mongodb&logoColor=white)
-![Stripe](https://img.shields.io/badge/Stripe-626CD9?style=for-the-badge&logo=stripe&logoColor=white)
-![Google Calendar](https://img.shields.io/badge/Google_Calendar-4285F4?style=for-the-badge&logo=google-calendar&logoColor=white)
-![AWS S3](https://img.shields.io/badge/AWS_S3-569A31?style=for-the-badge&logo=amazons3&logoColor=white)
-![Vitest](https://img.shields.io/badge/Vitest-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
+Patients book tests and home visits, staff track samples, and patients can retrieve the resulting reports. The most time-sensitive part happens before a booking exists, while the patient is paying.
 
-LabLink AI is a modern SaaS platform designed for diagnostic laboratories. It provides an intuitive client portal for booking lab and radiology tests, managing family subscriptions, scheduling home sampling visits, and securely accessing diagnostic reports. 
+[Checkout UI](client/src/pages/patient/Checkout.tsx) · [Reservation logic](server/src/services/reservation.service.ts) · [Payment controller](server/src/controllers/payment.controller.ts)
 
-The platform features robust role-based access control (Patient, Staff, Admin), automated Google Calendar scheduling synchronization, Stripe payments, an internal wallet credit ledger, and a private RAG (Retrieval-Augmented Generation) AI assistant that answers patient questions based exclusively on their uploaded medical reports.
+![Illustrated checkout with a 15-minute hold that expires without payment](docs/flow.svg)
 
----
+## Follow a reservation
 
-## 🚀 Technology Stack
+1. **Check availability.** The service checks the time, region and staff schedule. An unavailable slot can return `409 Conflict`.
+2. **Hold the slot.** A reservation records an expiry 15 minutes ahead. The patient can complete checkout during that window.
+3. **Resolve the hold.** A successful payment can become a booking. Without payment, the hold expires. A late payment needs a fresh availability check.
+
+**A useful test** — Use synthetic bookings in a test database. Start two checkouts for the last available staff slot. Check that only one active hold remains, then let it expire and check availability again.
+
+## Technology Stack
 
 | Layer | Technologies |
 | :--- | :--- |
@@ -32,7 +29,7 @@ The platform features robust role-based access control (Patient, Staff, Admin), 
 
 ---
 
-## 🛠️ Key Features
+## Key Features
 
 *   **Patient Catalog & Cart Checkout:** Upfront pricing, category filters, and test scheduling for patients or registered family members.
 *   **Just-In-Time (JIT) Slot Reservations:** Creates a temporary 15-minute slot lock during Stripe payment checkout to prevent double-booking.
@@ -41,15 +38,15 @@ The platform features robust role-based access control (Patient, Staff, Admin), 
 *   **Stripe & Wallet Payments Integration:** Supports Stripe Checkout + partial/full payment using the patient's internal credit wallet.
 *   **Wallet Credit System:** Cancellation refunds are automatically credited back to the patient's wallet ledger, ready to be reused on subsequent bookings.
 *   **Staff Operations Board:** Queue-based visit management (Scheduled → Sample Collected → In Lab → Report Upload) for home phlebotomists.
-*   **Secure Medical Reports (AWS S3):** Reports are uploaded securely directly to AWS S3. Patient access is gated behind secure 15-minute pre-signed download URLs.
+*   **Secure Medical Reports (AWS S3):** Reports are uploaded securely directly to AWS S3. Patient access is gated behind secure 15-minute presigned download URLs.
 *   **PDF Text Extractor:** Automatically processes PDF documents via `pdf-parse` immediately upon upload for AI context preparation.
-*   **LangChain RAG AI Assistant:** A custom chatbot that answers patient medical queries using Pinecone vector namespaces, strictly isolated per patient with built-in medical disclaimers.
+*   **LangChain RAG AI Assistant:** A custom chatbot that answers patient medical queries using Pinecone vector namespaces, with separate retrieval contexts for each patient.
 *   **Admin Panel & Business Intelligence:** Live revenue trends, category distributions, test performance indicators (via Recharts), CRUD catalogs, coupon codes, and system settings.
-*   **Audit Trail System:** Detailed logs recording administrative actions (such as report deactivations/deletions) for compliance.
+*   **Audit Trail System:** Detailed logs recording administrative actions (such as report deactivations/deletions) for review.
 
 ---
 
-## 📂 Repository Structure
+## Repository Structure
 
 ```
 LabLink-AI/
@@ -80,45 +77,45 @@ LabLink-AI/
 
 ---
 
-## 🔌 API Endpoint Documentation
+## API Endpoint Documentation
 
 All backend API routes are prefixed with `/api/v1`.
 
-### 🔑 Authentication (`/auth`)
+### Authentication (`/auth`)
 *   `POST /auth/register` — Registers a new patient account.
 *   `POST /auth/login` — Authenticates user credentials and signs JWT access/refresh tokens.
 *   `POST /auth/refresh` — Standard token rotation using Secure `httpOnly` cookies.
 *   `POST /auth/logout` — Destroys current cookies.
 *   `GET /auth/me` — Retrieves current user profile (`patient`, `staff`, or `admin`).
 
-### 📅 Reservations & JIT Holds (`/reservations`)
+### Reservations & JIT Holds (`/reservations`)
 *   `GET /reservations/available-slots?regionId=<id>&date=<YYYY-MM-DD>` — Evaluates phlebotomists' shifts, travel buffers, and returns free 30-min slots.
 *   `POST /reservations/reserve` — Generates a 15-minute lock on a time slot, snapshotting pricing/technician metadata. Gated to patients.
 
-### 💳 Payments (`/payments`)
+### Payments (`/payments`)
 *   `POST /payments/intent` — Initiates payment checks on reservations and requests a Stripe Payment Intent client secret.
 
-### 🧪 Tests & Categories (`/tests`)
+### Tests & Categories (`/tests`)
 *   `GET /tests` — Browse the public test catalog.
 *   `GET /tests/categories` — Browse diagnostic category trees.
 
-### 📋 Bookings (`/bookings`)
+### Bookings (`/bookings`)
 *   `GET /bookings` — List authenticated user's current bookings.
 *   `GET /bookings/:id` — View specific booking details.
 *   `POST /bookings/:id/cancel` — Cancels a scheduled booking and credits the user's wallet.
 *   `PATCH /bookings/:id/status` — Promotes booking stage (Staff/Admin only).
 
-### 📄 Diagnostic Reports (`/reports`)
+### Diagnostic Reports (`/reports`)
 *   `POST /reports/upload` — Direct PDF uploads to AWS S3 (Staff/Admin only).
 *   `GET /reports/patient` — List medical files belonging to the logged-in patient.
-*   `GET /reports/:id/download` — Returns a secure 15-minute pre-signed URL to access the PDF.
+*   `GET /reports/:id/download` — Returns a secure 15-minute presigned URL to access the PDF.
 
-### 🤖 AI Medical Assistant (`/ai-assistant`)
+### AI Medical Assistant (`/ai-assistant`)
 *   `POST /ai-assistant/chat` — Patient chats with their vector index namespace. Requires active patient session.
 
 ---
 
-## ⚙️ Local Setup and Configuration
+## Local Setup and Configuration
 
 ### Prerequisites
 *   Node.js (v20 or higher)
@@ -127,7 +124,7 @@ All backend API routes are prefixed with `/api/v1`.
 ### 1. Environment Configuration
 
 #### Backend (`server/.env`)
-Create a `.env` file in the `server` directory:
+Create `server/.env` with fresh development secrets. Use Stripe test mode and synthetic patient records. The values below illustrate the format.
 ```ini
 PORT=5001
 NODE_ENV=development
@@ -136,7 +133,7 @@ MONGODB_URI=mongodb://127.0.0.1:27017/lablink-ai
 
 JWT_ACCESS_SECRET=your_jwt_access_secret_key_32_chars
 JWT_REFRESH_SECRET=your_jwt_refresh_secret_key_32_chars
-ENCRYPTION_KEY=supersecretencryptionkeythatis32ch
+ENCRYPTION_KEY=<generate-a-fresh-32-character-key>
 
 STRIPE_SECRET_KEY=sk_test_...
 STRIPE_WEBHOOK_SECRET=whsec_...
@@ -159,8 +156,8 @@ Create a `.env` file in the `client` directory:
 VITE_API_URL=http://localhost:5001/api/v1
 ```
 
-### 2. Install Dependencies
-Install packages in both directory layers:
+### 2. Install dependencies
+From the repository root, install dependencies for both apps:
 ```bash
 # Frontend
 cd client
@@ -172,7 +169,7 @@ npm install
 ```
 
 ### 3. Seed Database
-Run the seed script to create categories, tests, and mock roles:
+From the repository root, run the seed script against a disposable development database only. It creates sample categories, tests and roles.
 ```bash
 cd server
 npm run seed
@@ -185,9 +182,9 @@ Seeded credentials (default password is `password123`):
 
 ---
 
-## 🏃 Running the Application
+## Running the Application
 
-Start development servers for both apps:
+Start each terminal at the repository root.
 
 ```bash
 # Terminal 1: Backend Server (runs on http://localhost:5001)
@@ -201,7 +198,7 @@ npm run dev
 
 ---
 
-## 🧪 Automated Testing
+## Automated Testing
 
 We use **Vitest** for running our integration test suite. This suite validates our authentication middleware, subscription limits, wallet cancellations, auto-assignment, and region travel buffers.
 
@@ -224,7 +221,7 @@ npx tsx src/scratch/test_feature11.ts
 
 ---
 
-## 📦 Production Builds
+## Production Builds
 
 To transpile the codebase and optimize bundles for production:
 
@@ -240,7 +237,7 @@ npm run build
 
 ---
 
-## 📐 Architectural Workflows
+## Architectural Workflows
 
 ### Checkout & Just-In-Time (JIT) Slot Reservation
 
@@ -261,7 +258,9 @@ sequenceDiagram
         UI-->>Patient: Show "Slot Taken" error
     else Slot holds available
         API->>DB: Create Reservation (expiresAt = now + 15m)
-        API-->>UI: 201 Created (reservationId, clientSecret)
+        API-->>UI: Reservation created
+        UI->>API: Request payment intent
+        API-->>UI: Payment details
     end
 
     UI->>Stripe: Complete payment flow
